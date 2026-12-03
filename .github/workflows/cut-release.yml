@@ -1,0 +1,127 @@
+name: Cut release
+
+# ARRICKS-32: prepare a release as a DRAFT that Dave approves with one click.
+#
+# Why this exists: Claude Code cloud sessions can push only their own working
+# branch; tag pushes and the git refs API are refused by the session proxy
+# (platform policy, not a repo setting). The workflow_dispatch API is allowed,
+# so a session prepares a release with:
+#
+#   gh api -X POST repos/ArricksPropane/DraftHorse/actions/workflows/cut-release.yml/dispatches \
+#     -f ref=main -f 'inputs[version]=4.0.0-arricks.7' -f 'inputs[commit]=<40-char sha on main>'
+#
+# This creates NO tag and builds nothing. It creates a draft GitHub release
+# pointing at the commit. The approval step is Dave opening Releases and
+# clicking "Publish release": that creates the tag and fires
+# installer-release.yml (its `release: published` trigger; its gate job makes
+# sure the build runs once even if the new tag also fires the push trigger).
+# Required reviewers on a GitHub Environment would be the usual gate, but
+# GitHub offers them on private repos only with Enterprise.
+#
+# Pushing a v* tag by hand still works exactly as before. Signing is
+# unchanged: CI publishes UNSIGNED assets, and the release is signed on Dave's
+# admin machine with scripts/signing/sign-release.ps1.
+#
+# Guards: dispatch must come from main, the commit must be an explicit full SHA
+# already on main (what was reviewed is what gets tagged; no race with a later
+# merge), the version must be semver-shaped, and neither the tag nor a release
+# for it may already exist (a release tag is never moved).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the leading v (e.g. 4.0.0-arricks.7). Tag will be v<version>.'
+        required: true
+        type: string
+      commit:
+        description: 'Full 40-character commit SHA on main to tag'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Validate + create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the draft release (it creates no tag)
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require dispatch from main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Run this workflow from main (got $GITHUB_REF)."
+          exit 1
+
+      - name: Checkout main (full history + tags)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate inputs
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION:  ${{ inputs.version }}
+          COMMIT:   ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Version '$VERSION' is not semver-shaped (e.g. 4.0.0 or 4.0.0-arricks.7). Omit the leading v."
+            exit 1
+          fi
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Commit must be a full 40-character lowercase SHA."
+            exit 1
+          fi
+          if ! git cat-file -e "${COMMIT}^{commit}" 2>/dev/null; then
+            echo "::error::Commit $COMMIT does not exist in this repository."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::Commit $COMMIT is not on main."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists. Release tags are never moved; pick a new version."
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::A release (or draft) for $TAG already exists. Publish or delete it instead."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Will prepare a draft for $COMMIT as $TAG"
+
+      - name: Create draft release (no tag yet)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG:      ${{ steps.tag.outputs.tag }}
+          VERSION:  ${{ inputs.version }}
+          COMMIT:   ${{ inputs.commit }}
+          ACTOR:    ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          pre=()
+          [[ "$VERSION" == *-* ]] && pre=(--prerelease)
+          {
+            echo "> **Draft prepared by Cut release** (dispatched by $ACTOR) for commit $COMMIT."
+            echo "> Publishing creates tag $TAG and starts the installer build (about 15 minutes)."
+            echo "> Assets appear on this release when it finishes; then sign with sign-release.ps1."
+            echo
+            cat .github/release-template.md
+          } > notes.md
+          url=$(gh release create "$TAG" --draft "${pre[@]}" \
+            --target "$COMMIT" --title "DraftHorse $VERSION" --notes-file notes.md)
+          echo "Draft release: $url"
+          echo "### Draft release ready: [$TAG]($url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open it and click **Publish release** to tag $COMMIT and start the build." >> "$GITHUB_STEP_SUMMARY"

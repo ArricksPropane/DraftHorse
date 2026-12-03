@@ -3,6 +3,14 @@ name: Installer release
 on:
   push:
     tags: ['v*']
+  # ARRICKS-32: cut-release.yml creates a DRAFT release (no tag). Dave
+  # clicking "Publish release" creates the tag and fires this event. That
+  # tag creation may ALSO fire the push trigger above (GitHub does not
+  # document either way), so the `gate` job makes exactly one of the two
+  # runs build: release events build only cut-release drafts (author
+  # github-actions[bot]); push events skip when such a release exists.
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version:
@@ -37,8 +45,46 @@ permissions:
   actions:  read        # SignPath v2 reads upload-artifact output
 
 jobs:
+  gate:
+    name: Decide whether this run builds
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN:     ${{ github.token }}
+          REPO:         ${{ github.repository }}
+          EVENT:        ${{ github.event_name }}
+          TAG:          ${{ github.ref_name }}
+          REL_AUTHOR:   ${{ github.event.release.author.login }}
+        run: |
+          set -euo pipefail
+          BOT='github-actions[bot]'
+          build=true
+          case "$EVENT" in
+            release)
+              # Only drafts made by cut-release. A release Dave makes by hand
+              # in the UI is built by the push run its new tag triggers.
+              [ "$REL_AUTHOR" = "$BOT" ] || build=false
+              ;;
+            push)
+              # Tag created by publishing a cut-release draft: the release
+              # event run owns the build. A plain manual tag push has no
+              # release yet (this workflow creates it), so it builds.
+              author=$(gh api "repos/$REPO/releases?per_page=100" \
+                --jq ".[] | select(.tag_name == \"$TAG\") | .author.login" | head -n1)
+              [ "$author" = "$BOT" ] && build=false
+              ;;
+          esac
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT tag=$TAG build=$build"
+
   release:
     name: Build + sign + publish installer
+    needs: gate
+    if: ${{ needs.gate.outputs.build == 'true' }}
     runs-on: windows-latest
 
     env:
@@ -104,7 +150,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq 'push') {
+          if ("${{ github.event_name }}" -in @('push','release')) {
             $version = "${{ github.ref_name }}" -replace '^v',''
           } else {
             $version = "${{ inputs.version }}"
@@ -296,7 +342,7 @@ jobs:
           Get-ChildItem release-bins | ForEach-Object { Write-Host "  $($_.Name)  $($_.Length) bytes" }
 
       - name: Attach installer + SHA256SUMS.txt to GitHub Release
-        if: ${{ github.event_name == 'push' && (github.event.inputs.dry_run != 'true') }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'release' }}
         uses: softprops/action-gh-release@v2
         with:
           files: |
