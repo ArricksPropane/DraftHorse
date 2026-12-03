@@ -6,7 +6,7 @@
 
 .DESCRIPTION
   Run ONCE, on any Windows machine, as the person who will own the key.
-  Produces three files in the current directory:
+  Produces these files in the current directory:
 
     DraftHorse-signing.pfx      private key, password-protected. ARCHIVE THIS
                                 OFFLINE with the release archive; anyone with
@@ -15,9 +15,10 @@
     DraftHorse-signing.cer      PUBLIC certificate — safe to distribute; what
                                 trust-signing-cert.ps1 installs on each fleet
                                 machine via ScreenConnect.
-    DraftHorse-signing.pfx.b64  base64 of the PFX — paste the file's CONTENTS
-                                into the GitHub repo secret SELFSIGN_PFX_B64
-                                (and the password into SELFSIGN_PFX_PASSWORD).
+
+  Do NOT put the PFX or its password in GitHub secrets. Signing happens only
+  on the admin machine (sign-release.ps1); the CI self-sign path that used
+  secrets was removed on 2026-08-28.
 
   The certificate is then REMOVED from this machine's store: after this script
   the private key exists only inside the PFX. Deliberate — no stray exportable
@@ -37,7 +38,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$pwd1 = Read-Host -AsSecureString -Prompt 'Choose a PFX password (goes into the SELFSIGN_PFX_PASSWORD secret)'
+$pwd1 = Read-Host -AsSecureString -Prompt 'Choose a PFX password (store it offline with the PFX)'
 $pwd2 = Read-Host -AsSecureString -Prompt 'Confirm the password'
 $p1 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pwd1))
 $p2 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pwd2))
@@ -57,11 +58,9 @@ $cert = New-SelfSignedCertificate `
 
 $pfx = Join-Path (Get-Location) 'DraftHorse-signing.pfx'
 $cer = Join-Path (Get-Location) 'DraftHorse-signing.cer'
-$b64 = Join-Path (Get-Location) 'DraftHorse-signing.pfx.b64'
 
 Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pwd1 | Out-Null
 Export-Certificate    -Cert $cert -FilePath $cer | Out-Null
-[IO.File]::WriteAllText($b64, [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)))
 
 # Private key now lives only in the PFX. -DeleteKey is what actually removes
 # the CNG key container; without it only the certificate object goes and the
@@ -73,9 +72,8 @@ Write-Host "Thumbprint: $($cert.Thumbprint)" -ForegroundColor Green
 Write-Host "Expires:    $($cert.NotAfter)"   -ForegroundColor Green
 Write-Host ''
 Write-Host 'Next steps:' -ForegroundColor Cyan
-Write-Host '  1. GitHub repo -> Settings -> Secrets and variables -> Actions:'
-Write-Host '       SELFSIGN_PFX_B64      = contents of DraftHorse-signing.pfx.b64'
-Write-Host '       SELFSIGN_PFX_PASSWORD = the password you just chose'
+Write-Host '  1. On the admin machine, import the PFX non-exportable (see sign-release.ps1 header).'
 Write-Host '  2. Archive DraftHorse-signing.pfx + password OFFLINE (with the release archive).'
 Write-Host '  3. Distribute DraftHorse-signing.cer to fleet machines with trust-signing-cert.ps1.'
-Write-Host '  4. Delete DraftHorse-signing.pfx and .b64 from this machine once archived.'
+Write-Host '  4. Delete DraftHorse-signing.pfx from this machine once archived and imported.'
+Write-Host '  Do NOT put the PFX or password in GitHub secrets.'

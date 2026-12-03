@@ -30,7 +30,9 @@
   The release tag to sign, e.g. v4.0.0.
 
 .PARAMETER Token
-  GitHub token with repo scope (for replacing assets). Falls back to
+  GitHub token that can read and replace release assets: a fine-grained
+  token on this repo with Contents: Read and write (or a classic token with
+  repo scope). Needed for the download too, since the repo is private. Falls back to
   $env:GITHUB_TOKEN, then prompts.
 
 .EXAMPLE
@@ -69,15 +71,29 @@ function Invoke-Sign([string[]]$Files) {
     if ($LASTEXITCODE -ne 0) { throw "signtool sign failed (exit $LASTEXITCODE)" }
 }
 
+# ---- GitHub token + release (the repo is private: downloads need auth) ----
+if (-not $Token) { $Token = $env:GITHUB_TOKEN }
+if (-not $Token) {
+    $sec = Read-Host -AsSecureString -Prompt 'GitHub token (Contents: read and write on this repo)'
+    $Token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+}
+$hdr = @{ Authorization = "token $Token"; Accept = 'application/vnd.github+json' }
+$rel = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag"
+
 # ---- download + verify CI's build ------------------------------------------
 $work = Join-Path $env:TEMP "drafthorse-sign-$($Tag -replace '[^\w\.-]','_')"
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $work | Out-Null
-$base = "https://github.com/$Repo/releases/download/$Tag"
 $binaries = 'DraftHorse.exe', 'DraftHorse-x64.dll', 'DraftHorse-x86.dll'
+# The public releases/download/<tag>/<name> URL 404s on a private repo, so
+# fetch each asset through the API with the token.
 foreach ($f in $binaries + @('SHA256SUMS.txt')) {
+    $asset = $rel.assets | Where-Object { $_.name -eq $f } | Select-Object -First 1
+    if (-not $asset) { throw "Release $Tag has no asset named $f. Has CI finished?" }
     Write-Host "downloading $f"
-    Invoke-WebRequest -Uri "$base/$f" -OutFile (Join-Path $work $f) -UseBasicParsing
+    Invoke-WebRequest -UseBasicParsing -OutFile (Join-Path $work $f) `
+        -Headers @{ Authorization = "token $Token"; Accept = 'application/octet-stream' } `
+        -Uri "https://api.github.com/repos/$Repo/releases/assets/$($asset.id)"
 }
 $sums = @{}
 Get-Content (Join-Path $work 'SHA256SUMS.txt') | ForEach-Object {
@@ -128,14 +144,6 @@ foreach ($f in $assets) {
 Write-Host '(Valid needs this machine to trust the cert; UnknownError still means signed.)'
 
 # ---- replace release assets -------------------------------------------------
-if (-not $Token) { $Token = $env:GITHUB_TOKEN }
-if (-not $Token) {
-    $sec = Read-Host -AsSecureString -Prompt 'GitHub token (repo scope)'
-    $Token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-}
-$hdr = @{ Authorization = "token $Token"; Accept = 'application/vnd.github+json' }
-$rel = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag"
-
 if (-not $Force) {
     $answer = Read-Host "Replace the $($rel.assets.Count) assets on release $Tag with the signed set? (yes/no)"
     if ($answer -ne 'yes') { Write-Host "Aborted. Signed files remain in $work"; return }
