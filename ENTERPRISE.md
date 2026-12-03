@@ -166,9 +166,9 @@ Run in an elevated session on each machine, in this order:
    publisher. Self-signed = no SmartScreen reputation; if the installer was
    downloaded with mark-of-the-web, expect one "More info → Run anyway".
 3. **Install**: `DraftHorse-setup.exe /S`.
-4. **Sign in** (per the account model): app OAuth + dedicated browser
-   profile(s) into the location account; on machines upgraded from pre-3.8,
-   one sign-out/in grants the signature scope.
+4. **Sign in** (per the account model): app OAuth into the location
+   account; on machines upgraded from pre-3.8, one sign-out/in grants the
+   signature scope.
 5. **mailto default**: no MDM policy push — set once via Settings > Default
    apps (the app deep-links there when it detects it is not the default),
    or domain GPO with `docs/mailto-default-associations.xml` if AD applies.
@@ -205,34 +205,23 @@ DraftHorse holds up to **two** signed-in Gmail accounts. Exactly one is
 scan. Tokens are stored as two Credential Manager entries under the
 `DraftHorse` service (`oauth-tokens`, `oauth-tokens-2`).
 
-Runbook: each signed-in account needs its OWN dedicated browser profile
-signed in once by IT — `browser-profile` for account 1, `browser-profile-2`
-for account 2 (see below for why they must never share one). Adding a second
-account = "Sign in" on its slot in the app + one sign-in in the second
-profile window when the first draft opens.
+Adding a second account = "Sign in" on its slot in the app.
 
-## Opening drafts: the dedicated browser profile
+## Opening drafts in Gmail
 
-After a draft is created, DraftHorse opens it in **its own isolated browser
-window** — Edge (or Chrome) launched with a private profile directory at
-`%LOCALAPPDATA%\DraftHorse\browser-profile` — rather than the user's default
-browser. This is deliberate for the delegated-mailbox fleet model: the app
-is signed into the *location* account, while staff browsers are signed in
-as the staff member (the location mailbox is only reachable there through
-Gmail's delegation hop, which has no URL). A dedicated profile makes the
-draft open in the right account every time, independent of the user's
-daily browser.
+After a draft is created, DraftHorse opens Gmail's Drafts list in the
+user's **default browser** (tray checkbox **"Open drafts in Gmail"**,
+default on). The link goes through Google's AccountChooser with the active
+account's address and an `authuser` hint, so Gmail lands on that account
+when the browser is signed into it, and prompts for sign-in (prefilled)
+when it is not.
 
-**Setup (once per user per machine):** the first draft opened in the
-dedicated window shows Google's sign-in prefilled with the location
-account; IT completes it once. The session persists in the profile.
-Nothing is bundled — Edge ships with Windows 11 and Microsoft patches it.
-
-The tray checkbox **"Use DraftHorse's own browser window"** (default on)
-falls back to the system default browser when unticked, or automatically
-if no Edge/Chrome is found. The profile directory is removed by the
-uninstaller for the uninstalling user (it holds the location account's
-session cookies — see *Multi-user / RDS hosts* for other users).
+Through 4.0.0-arricks.6 drafts could instead open in a dedicated Edge/Chrome
+profile under `%LOCALAPPDATA%\DraftHorse\browser-profile` (and
+`browser-profile-2`), via the tray checkbox "Use DraftHorse's own browser
+window". That feature was retired (ARRICKS-31). The app deletes those
+profile directories at startup, because they hold a signed-in session for
+the location account; the uninstaller removes them too.
 
 ## Silent install
 
@@ -280,8 +269,10 @@ command or session).
 In-place upgrade over a running app is supported (the installer closes
 the tray app gracefully, with a silent-mode retry window).
 
-To disable even the update *check* per user, untick "Check for updates"
-in the tray menu (persisted per user in `%APPDATA%\DraftHorse\settings.json`).
+The background check is **off by default** (ARRICKS-06). Each user can turn
+it on with the tray checkbox "Automatically check for updates"; "Check for
+updates now" runs a one-off check either way. The setting is persisted
+per user in `%APPDATA%\DraftHorse\settings.json`.
 
 ## Verify download integrity
 
@@ -369,9 +360,10 @@ machine-wide locations. It does **not** enumerate other user profiles.
 Per-user residue after uninstall (harmless — see below):
 
 - `%APPDATA%\DraftHorse\` (settings, log)
-- `%LOCALAPPDATA%\DraftHorse\browser-profile\` (dedicated browser profile —
-  holds the location account's Google session; clear it for non-uninstalling
-  users if policy requires)
+- `%LOCALAPPDATA%\DraftHorse\browser-profile\` and `browser-profile-2\`
+  — only for users who have not launched 4.0.0-arricks.7 or later (the app
+  deletes these retired profiles at startup). They hold the location
+  account's Google session; clear them if policy requires
 - Credential Manager targets `DraftHorse:oauth-tokens` and
   `DraftHorse:oauth-tokens-2` (one per account slot, DPAPI-scoped)
 - `HKCU\Software\Clients\Mail\DraftHorse` for users other than the
@@ -385,7 +377,7 @@ per user at logon:
 
 ```powershell
 Remove-Item -Recurse -Force "$env:APPDATA\DraftHorse" -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DraftHorse\browser-profile" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DraftHorse\browser-profile", "$env:LOCALAPPDATA\DraftHorse\browser-profile-2" -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force "HKCU:\Software\Clients\Mail\DraftHorse" -ErrorAction SilentlyContinue
 foreach ($t in 'DraftHorse:oauth-tokens', 'DraftHorse:oauth-tokens-2') {
   cmdkey /list:$t 2>$null | Out-Null

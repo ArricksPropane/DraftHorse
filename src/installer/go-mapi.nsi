@@ -1009,10 +1009,13 @@ Section "Uninstall"
   ; other users on the machine retain their own copies; documented in README)
   RMDir /r "$APPDATA\DraftHorse"
 
-  ; 7b. ARRICKS-21 — the dedicated browser profile holds the location
-  ; account's Google session cookies; it must not outlive the app. Same
-  ; uninstalling-user-only caveat as step 7. Best-effort: a running Edge
-  ; window on this profile may pin some files until it closes.
+  ; 7b. Legacy cleanup — the ARRICKS-21 dedicated browser profiles were
+  ; retired by ARRICKS-31 (drafts open in the default browser), and the app
+  ; now deletes them at startup (legacybrowser.go). Kept here ON PURPOSE for
+  ; a machine uninstalled before it ever ran that build: the profiles hold
+  ; the location account's Google session cookies and must not outlive the
+  ; app. Same uninstalling-user-only caveat as step 7. Best-effort: a
+  ; running Edge window on a profile may pin some files until it closes.
   RMDir /r "$LOCALAPPDATA\DraftHorse\browser-profile"
   RMDir /r "$LOCALAPPDATA\DraftHorse\browser-profile-2"  ; V4 slot-2 account profile
 

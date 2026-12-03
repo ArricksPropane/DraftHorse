@@ -46,26 +46,22 @@ var openDraftURL = browser.OpenURL
 // address, and `continue` then lands on the Drafts list.
 //
 // ARRICKS-22: the continue target NEVER uses Gmail's /mail/u/<email>/
-// email-in-path form. Validation proved it serves the dead "Temporary
-// Error (404) / 6446" page on this tenant even WITH a live session for
-// that exact account (the dedicated ARRICKS-21 profile, signed in by IT).
-// Instead:
-//   - dedicated profile: /mail/u/0/ — the profile holds exactly one
-//     session, so index 0 is the location account by construction.
-//   - default browser: ?authuser=<email> — Google's account-selection
-//     hint; on a mismatch it falls back to the default session instead of
-//     hard-404ing, and the AccountChooser hop upstream has already steered
-//     the right account where possible.
-func draftsListURL(accountEmail string, dedicated bool) string {
-	var target string
-	if dedicated || accountEmail == "" {
-		target = "https://mail.google.com/mail/u/0/#drafts"
-	} else {
-		target = "https://mail.google.com/mail/?authuser=" + url.QueryEscape(accountEmail) + "#drafts"
-	}
+// email-in-path form — validation proved it serves the dead "Temporary
+// Error (404) / 6446" page on this tenant even WITH a live session for that
+// exact account. It uses ?authuser=<email> instead: Google's
+// account-selection hint, which on a mismatch falls back to the default
+// session instead of hard-404ing (the AccountChooser hop upstream has
+// already steered the right account where possible). With no known email
+// the link is a plain /mail/u/0/.
+//
+// ARRICKS-31 removed the ARRICKS-21 dedicated browser profile, and with it
+// the /u/0-inside-AccountChooser variant that relied on a profile holding
+// exactly one Google session. Drafts always open in the default browser.
+func draftsListURL(accountEmail string) string {
 	if accountEmail == "" {
-		return target
+		return "https://mail.google.com/mail/u/0/#drafts"
 	}
+	target := "https://mail.google.com/mail/?authuser=" + url.QueryEscape(accountEmail) + "#drafts"
 	v := url.Values{
 		"Email":    {accountEmail},
 		"continue": {target},
@@ -103,13 +99,10 @@ func (a *App) openDraftInBrowser(messageID string) {
 	if am := a.activeAuth(); am != nil {
 		email = am.Status().Email
 	}
-	// V4: the account slot is captured HERE alongside the email so the
-	// async open uses the profile matching the account that owns the draft.
-	slot := a.activeSlot()
 	// Everything the launch needs is captured HERE, before the goroutine —
 	// the async hop must not read App state later (races with settings
 	// writes and shutdown).
-	dedicated := a.isDraftBrowserDedicated()
+	link := draftsListURL(email)
 	delay := a.draftOpenDelay()
 	ctx := a.shutdownCtx
 	if ctx == nil {
@@ -119,13 +112,6 @@ func (a *App) openDraftInBrowser(messageID string) {
 	// ARRICKS-23: wait before opening so the Drafts list is guaranteed to
 	// include the new draft when the page loads. The delay runs async so a
 	// backlog drain is never slowed by it.
-	//
-	// ARRICKS-21/22 inside the goroutine: prefer the dedicated isolated
-	// profile; fall through to the default browser if no Edge/Chrome is
-	// installed or the launch fails, so the draft is never left
-	// unreachable. The URL is rebuilt per mode: /u/0 inside the
-	// single-account dedicated profile, authuser hint for the default
-	// browser.
 	go func() {
 		if delay > 0 {
 			select {
@@ -134,14 +120,7 @@ func (a *App) openDraftInBrowser(messageID string) {
 				return
 			}
 		}
-		if dedicated {
-			err := launchDraftInDedicatedBrowser(draftsListURL(email, true), slot)
-			if err == nil {
-				return
-			}
-			logError("draftlink: dedicated browser launch failed (%v); falling back to default browser", err)
-		}
-		if err := openDraftURL(draftsListURL(email, false)); err != nil {
+		if err := openDraftURL(link); err != nil {
 			// D-04: log + swallow. The draft exists; the user can still
 			// reach it via mail.google.com.
 			logError("draftlink: browser open failed: %v", err)
@@ -154,32 +133,6 @@ func (a *App) draftOpenDelay() time.Duration {
 	a.settingsMu.RLock()
 	defer a.settingsMu.RUnlock()
 	return time.Duration(a.settings.DraftOpenDelayMs) * time.Millisecond
-}
-
-// isDraftBrowserDedicated reads the ARRICKS-21 toggle under the settings RLock.
-func (a *App) isDraftBrowserDedicated() bool {
-	a.settingsMu.RLock()
-	defer a.settingsMu.RUnlock()
-	return a.settings.DraftBrowserDedicated
-}
-
-// setDraftBrowserDedicated flips the ARRICKS-21 toggle and persists through
-// the single-writer settings path (mirrors setOpenDraftInBrowser).
-func (a *App) setDraftBrowserDedicated(enabled bool) error {
-	a.settingsMu.Lock()
-	a.settings.DraftBrowserDedicated = enabled
-	s := a.settings
-	a.settingsMu.Unlock()
-	if err := saveSettings(s); err != nil {
-		return fmt.Errorf("settings: persist draft-browser-dedicated: %w", err)
-	}
-	a.signalTrayRefresh()
-	return nil
-}
-
-// SetDraftBrowserDedicated is the Wails binding form of setDraftBrowserDedicated.
-func (a *App) SetDraftBrowserDedicated(enabled bool) error {
-	return a.setDraftBrowserDedicated(enabled)
 }
 
 // setOpenDraftInBrowser flips the toggle and persists through the

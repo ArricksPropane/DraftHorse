@@ -10,8 +10,9 @@
     <a href> because WebView2 would open the URL inside the app window
     rather than the user's system browser.
   - Shows current version and last checked timestamp (D-07).
-  - Includes exactly one "update checks are enabled by default" callout
-    (D-08). This is the only place that callout appears in the UI so
+  - Includes exactly one "update checks are off by default" callout
+    (D-08; ARRICKS-06 flipped the default to off, ARRICKS-31 fixed this
+    copy, which still said "enabled"). This is the only place that callout appears in the UI so
     the frontend does not accidentally render it in multiple spots.
   - Manual "Check for updates now" action (D-06 tie-in) forwards to the
     lib/settings.ts wrapper that hides Wails' context auto-injection.
@@ -126,8 +127,8 @@
       </dl>
 
       <p class="default-note">
-        Background update checks are <strong>enabled by default</strong>.
-        You can turn them off from the tray menu.
+        Automatic update checks are <strong>off by default</strong>.
+        Turn them on from the tray menu with "Automatically check for updates".
       </p>
 
       <div class="manual">

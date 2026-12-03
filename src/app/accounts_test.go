@@ -158,14 +158,10 @@ func TestSlotSuffixIsTheOnePerSlotNamingRule(t *testing.T) {
 	if keyringUser+slotSuffix(1) != keyringUser2 {
 		t.Errorf("keyringUser2 %q must equal keyringUser+slotSuffix(1) %q", keyringUser2, keyringUser+slotSuffix(1))
 	}
-	// A slot beyond the configured pair must NOT alias slot 0's profile or
-	// credential — that is the /u/0 wrong-mailbox collision.
+	// A slot beyond the configured pair must NOT alias slot 0's credential —
+	// the two accounts would clobber each other's tokens.
 	if slotSuffix(2) == "" || slotSuffix(2) == slotSuffix(1) {
 		t.Errorf("slot 2 suffix %q collides", slotSuffix(2))
-	}
-	t.Setenv("LOCALAPPDATA", `C:\x`)
-	if dedicatedBrowserProfileDir(2) == dedicatedBrowserProfileDir(0) {
-		t.Error("profile dir for an unexpected slot must never fall back onto slot 0's profile")
 	}
 	if NewAuthManagerForSlot(1).keyringUserName() != keyringUser2 {
 		t.Error("slot 1 manager must persist under keyringUser2")

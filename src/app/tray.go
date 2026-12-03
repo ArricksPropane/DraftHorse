@@ -130,12 +130,6 @@ func (a *App) onTrayReady() {
 		"After a draft is created, open your Gmail drafts in the browser",
 		a.isOpenDraftInBrowserEnabled(),
 	)
-	// ARRICKS-21: dedicated isolated browser profile vs the default browser.
-	mDedicatedBrowser := systray.AddMenuItemCheckbox(
-		"Use DraftHorse's own browser window",
-		"Open drafts in an isolated Edge/Chrome profile signed into the location account (not your personal browser session)",
-		a.isDraftBrowserDedicated(),
-	)
 
 	// V4 two-account rows — radio-style: exactly one is checked (the ACTIVE
 	// account every scan drafts to). Titles carry the account emails and are
@@ -169,8 +163,11 @@ func (a *App) onTrayReady() {
 	)
 	mLastChecked.Disable()
 	// D-05: toggle lives in the tray context menu, writes through App settings.
+	// ARRICKS-31: labelled "Automatically…" — as plain "Check for updates" it
+	// sat directly above "Check for updates now" and read as a duplicate
+	// button rather than an on/off setting.
 	mToggleUpdates := systray.AddMenuItemCheckbox(
-		"Check for updates",
+		"Automatically check for updates",
 		"Background check every 24 hours and on startup",
 		a.isUpdateChecksEnabled(),
 	)
@@ -217,18 +214,6 @@ func (a *App) onTrayReady() {
 					mOpenDraft.Check()
 				} else {
 					mOpenDraft.Uncheck()
-				}
-			case <-mDedicatedBrowser.ClickedCh:
-				// ARRICKS-21 toggle — same persistence + HWND-affinity shape.
-				next := !mDedicatedBrowser.Checked()
-				if err := a.setDraftBrowserDedicated(next); err != nil {
-					logError("tray: setDraftBrowserDedicated(%v): %v", next, err)
-					break
-				}
-				if next {
-					mDedicatedBrowser.Check()
-				} else {
-					mDedicatedBrowser.Uncheck()
 				}
 			case <-mAccount0.ClickedCh:
 				if err := a.SetActiveAccount(0); err != nil {
