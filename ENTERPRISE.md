@@ -140,9 +140,13 @@ credentials involved.
 
 Either push a tag by hand (`git tag vX.Y.Z <sha>; git push origin vX.Y.Z`), or
 run **Actions > Cut release > Run workflow** on main with the version (no
-leading `v`) and the full commit SHA to tag. The workflow checks the commit is
-on main and the tag is new, creates the tag, and runs the same installer
-release build. Claude sessions use this route (they cannot push tags):
+leading `v`) and the full commit SHA. Cut release checks the commit is on main
+and the version is new, then creates a **draft** release; nothing is tagged or
+built yet. Open the draft under Releases and click **Publish release**: that
+creates the tag and starts the installer build (~15 minutes; assets appear on
+the release when it finishes). Claude sessions use this route because they
+cannot push tags, so the Publish click is your approval of every release
+Claude prepares:
 
     gh api -X POST repos/ArricksPropane/DraftHorse/actions/workflows/cut-release.yml/dispatches \
       -f ref=main -f 'inputs[version]=X.Y.Z' -f 'inputs[commit]=<sha>'

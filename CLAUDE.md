@@ -273,7 +273,7 @@ fleet machines trust the cert via trust-signing-cert.ps1). Detection rule:
 `HKLM\SOFTWARE\Clients\Mail\DraftHorse` → `DLLPath`. Sign the binaries first, then
 the installer that wraps them, always timestamped (`signtool /tr`).
 
-Release tags: cloud Claude sessions cannot push tags, so they start releases through `.github/workflows/cut-release.yml` (workflow_dispatch: version + full SHA on main; it tags with GITHUB_TOKEN and calls `installer-release.yml` via workflow_call, because a GITHUB_TOKEN tag push never fires the tag trigger — ARRICKS-32).
+Release tags: cloud Claude sessions cannot push tags. They dispatch `.github/workflows/cut-release.yml` (version + full SHA on main), which only creates a DRAFT release; Dave clicking Publish creates the tag and fires `installer-release.yml` via `release: published`. That publish may also fire the tag-push trigger, so `installer-release.yml`'s `gate` job builds exactly once (ARRICKS-32). Never have a session publish the draft itself: the Publish click is Dave's approval.
 
 Firewall, if egress is filtered: `accounts.google.com`, `oauth2.googleapis.com`,
 `www.googleapis.com`. `ENTERPRISE.md` now carries the correct allowlist (the
