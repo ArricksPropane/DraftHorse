@@ -23,6 +23,8 @@ vi.mock('../wailsjs/go/main/App', () => ({
     enabled: true,
   }),
   CheckForUpdatesNow: vi.fn().mockResolvedValue(undefined),
+  CanInstallUpdate: vi.fn().mockResolvedValue(false),
+  InstallUpdate: vi.fn().mockResolvedValue(''),
 }));
 
 // Track calls to BrowserOpenURL so tests can assert that update links route
@@ -71,6 +73,9 @@ vi.mock('./lib/settings', () => ({
     enabled: true,
   }),
   checkForUpdatesNow: vi.fn().mockResolvedValue(undefined),
+  // ARRICKS-33 — one-click install; off unless a test turns it on.
+  canInstallUpdate: vi.fn().mockResolvedValue(false),
+  installUpdate: vi.fn().mockResolvedValue(''),
   subscribeUpdateState: vi.fn((cb: (s: unknown) => void) => {
     if (!eventHandlers['update-state-changed']) eventHandlers['update-state-changed'] = [];
     eventHandlers['update-state-changed'].push(cb as (...args: unknown[]) => void);
@@ -388,6 +393,28 @@ describe('App.svelte — update UX (Phase 11-03)', () => {
     const checkBtn = await findByRole('button', { name: /check.*for updates/i });
     await fireEvent.click(checkBtn);
     expect(checkForUpdatesNow).toHaveBeenCalled();
+  });
+
+  it('hides "Install update" when the build pins no signing certificate (ARRICKS-33)', async () => {
+    const { fetchUpdateState } = await import('./lib/settings');
+    vi.mocked(fetchUpdateState).mockResolvedValueOnce(availableState);
+    const { findByRole, queryByRole } = render(App);
+    await fireEvent.click(await findByRole('button', { name: /view update|see details|open/i }));
+    await findByRole('button', { name: /download installer/i });
+    expect(queryByRole('button', { name: /^install update$/i })).toBeNull();
+  });
+
+  it('"Install update" calls the backend and shows its refusal reason (ARRICKS-33)', async () => {
+    const { fetchUpdateState, canInstallUpdate, installUpdate } = await import('./lib/settings');
+    vi.mocked(fetchUpdateState).mockResolvedValueOnce(availableState);
+    vi.mocked(canInstallUpdate).mockResolvedValueOnce(true);
+    vi.mocked(installUpdate).mockResolvedValueOnce('installer signature rejected: not signed yet');
+    const { findByRole } = render(App);
+    await fireEvent.click(await findByRole('button', { name: /view update|see details|open/i }));
+    await fireEvent.click(await findByRole('button', { name: /^install update$/i }));
+    expect(installUpdate).toHaveBeenCalled();
+    const alert = await findByRole('alert');
+    expect(alert.textContent).toMatch(/not signed yet/);
   });
 
   it('banner remains visible across a re-fetch while updateAvailable stays true (persistent, D-01)', async () => {

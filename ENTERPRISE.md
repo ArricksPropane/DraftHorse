@@ -20,8 +20,14 @@ and GPO notes are kept where the mechanism is generic.
 - Single-file NSIS installer (`DraftHorse-setup.exe`) — All Users only, no MSI
 - Silent install via `/S`
 - **No automatic updates.** This fork removed the upstream silent
-  auto-updater (SYSTEM Scheduled Task) entirely. Updates are notify-only:
-  the app tells the user; an admin or the user runs the new installer.
+  auto-updater (SYSTEM Scheduled Task) entirely. The app tells the user a
+  newer full release exists; an admin or the user installs it — either by
+  running the installer, or with **Install update** (ARRICKS-33), which
+  downloads the release's installer, requires an Authenticode signature by
+  the pinned Arrick's Propane certificate (plus the `SHA256SUMS.txt` hash),
+  and launches it through the normal UAC prompt. Click-only, runs as the
+  logged-on user, registers nothing; a standard user without admin
+  credentials cannot complete the prompt. Pre-releases are never offered.
   The legacy `/AUTOUPDATE=` flag is accepted but **inert**, and
   `--update-check-silent` is a deliberate no-op, so old deployment
   scripts cannot re-arm updating.
@@ -322,7 +328,8 @@ If you filter outbound traffic, allow exactly these:
 | `accounts.google.com` | Google sign-in (OAuth consent) |
 | `oauth2.googleapis.com` | OAuth token exchange / refresh |
 | `www.googleapis.com` | Gmail API (`/gmail/v1/users/me/drafts` — draft creation is the only Gmail call) |
-| `github.com`, `objects.githubusercontent.com` | Update check + user-initiated installer download |
+| `api.github.com` | Update check (release list) |
+| `github.com`, `objects.githubusercontent.com` | User-initiated installer download (Install update / download link) |
 
 > Note: the app does **not** use `gmail.googleapis.com` (an allowlist
 > built from upstream's older docs breaks sign-in). The Gmail API is

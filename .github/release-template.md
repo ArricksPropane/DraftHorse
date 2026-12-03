@@ -17,12 +17,16 @@ both bitnesses.
 Upgrading from any DraftHorse/DraftHorse 3.x install: just run the new
 installer — it upgrades in place.
 
-### Updates are manual
+### Updating
 
-DraftHorse shows an in-app banner when a newer release is published but
-never replaces its own binary. Download and run the new installer yourself
-(or push it via Intune). This is an explicit design decision — the upstream
-silent auto-updater was removed in this fork.
+DraftHorse shows an in-app banner when a newer full (non-pre-release)
+release is published. **Install update** (tray menu or the update panel)
+downloads the installer, refuses it unless it is signed with the Arrick's
+Propane certificate, and starts it through the normal Windows administrator
+prompt. It only ever runs when someone clicks it — nothing installs in the
+background. You can also download the installer and run it yourself, or push
+`DraftHorse-setup.exe /S` via ScreenConnect. The upstream silent
+auto-updater (unattended, SYSTEM, same-origin checksum only) stays removed.
 
 ### System requirements
 

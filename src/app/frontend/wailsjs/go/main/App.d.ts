@@ -55,3 +55,7 @@ export function SignOutAccount(arg1:number):Promise<void>;
 export function SignIn():Promise<void>;
 
 export function SignOut():Promise<void>;
+
+export function CanInstallUpdate():Promise<boolean>;
+
+export function InstallUpdate():Promise<string>;
