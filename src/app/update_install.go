@@ -47,8 +47,15 @@ import (
 // of the Arrick's Propane code-signing certificate. EMPTY DISABLES the
 // Install-update button entirely — the app falls back to the old "open the
 // release page" behaviour. Fill this from the public DraftHorse-signing.cer
-// (`(Get-PfxCertificate .\DraftHorse-signing.cer).Thumbprint`) — it is public
-// information, not a secret. If the certificate is ever rotated, ship one
+// — it is public information, not a secret:
+//
+//	Windows: (Get-PfxCertificate .\DraftHorse-signing.cer).Thumbprint
+//	macOS:   openssl x509 -inform DER -in DraftHorse-signing.cer -noout -fingerprint -sha1
+//	         (or the value scripts/signing/new-signing-cert.sh prints)
+//
+// Paste ONLY the hex digits (colons are fine). Do not paste openssl's
+// "SHA1 Fingerprint=" prefix: its A, F and 1 are hex characters and would
+// survive normalizeThumbprint, silently corrupting the pin. If the certificate is ever rotated, ship one
 // release signed with the OLD key whose pin is the NEW thumbprint, or the
 // fleet will refuse every later release (fail closed, by design).
 const updateSignerThumbprint = ""
