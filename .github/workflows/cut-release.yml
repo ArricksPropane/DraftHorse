@@ -1,0 +1,123 @@
+name: Cut release
+
+# ARRICKS-32: create a release tag and run the installer release from a
+# button (or one API call) instead of a local `git push origin vX.Y.Z`.
+#
+# Why this exists: Claude Code cloud sessions can push only their own working
+# branch; tag pushes and the git refs API are refused by the session proxy
+# (platform policy, not a repo setting). The workflow_dispatch API is allowed,
+# so a session cuts a release with:
+#
+#   gh api -X POST repos/ArricksPropane/DraftHorse/actions/workflows/cut-release.yml/dispatches \
+#     -f ref=main -f 'inputs[version]=4.0.0-arricks.7' -f 'inputs[commit]=<40-char sha on main>'
+#
+# Dave can run the same thing from Actions > Cut release > Run workflow.
+# Pushing a v* tag by hand still works exactly as before (installer-release.yml
+# keeps its push trigger).
+#
+# How the release gets built: the tag is pushed with GITHUB_TOKEN, and GitHub
+# never starts workflows from GITHUB_TOKEN pushes, so installer-release.yml's
+# tag trigger does NOT fire (which also means no double build). The `release`
+# job below calls installer-release.yml directly via workflow_call instead.
+#
+# Signing is unchanged: CI still publishes UNSIGNED assets, and the release is
+# signed on Dave's admin machine with scripts/signing/sign-release.ps1.
+#
+# Guards: dispatch must come from main (a branch cannot run an edited copy of
+# this file against the real tag namespace), the commit must be an explicit
+# full SHA already on main (what was reviewed is what gets tagged; no race with
+# a later merge), the version must be semver-shaped, and the tag must not
+# already exist (a release tag is never moved).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the leading v (e.g. 4.0.0-arricks.7). Tag will be v<version>.'
+        required: true
+        type: string
+      commit:
+        description: 'Full 40-character commit SHA on main to tag'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Validate + create tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push the tag
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Require dispatch from main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Run this workflow from main (got $GITHUB_REF)."
+          exit 1
+
+      - name: Checkout main (full history + tags)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate inputs
+        id: tag
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT:  ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Version '$VERSION' is not semver-shaped (e.g. 4.0.0 or 4.0.0-arricks.7). Omit the leading v."
+            exit 1
+          fi
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Commit must be a full 40-character lowercase SHA."
+            exit 1
+          fi
+          if ! git cat-file -e "${COMMIT}^{commit}" 2>/dev/null; then
+            echo "::error::Commit $COMMIT does not exist in this repository."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::Commit $COMMIT is not on main."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists. Release tags are never moved; pick a new version."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Will tag $COMMIT as $TAG"
+
+      - name: Create + push tag
+        env:
+          TAG:    ${{ steps.tag.outputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+          ACTOR:  ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" "$COMMIT" -m "DraftHorse ${TAG#v} (cut-release, dispatched by $ACTOR)"
+          git push origin "refs/tags/$TAG"
+
+  release:
+    name: Build + publish installer
+    needs: tag
+    permissions:
+      contents: write   # softprops/action-gh-release asset upload
+      actions:  read    # SignPath reads upload-artifact output
+    uses: ./.github/workflows/installer-release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit

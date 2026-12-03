@@ -136,6 +136,19 @@ A mailto click runs `DraftHorse.exe --mailto "%1"`, which opens Gmail web
 compose prefilled from the link and exits. No draft API call, no stored
 credentials involved.
 
+## Cutting a release
+
+Either push a tag by hand (`git tag vX.Y.Z <sha>; git push origin vX.Y.Z`), or
+run **Actions > Cut release > Run workflow** on main with the version (no
+leading `v`) and the full commit SHA to tag. The workflow checks the commit is
+on main and the tag is new, creates the tag, and runs the same installer
+release build. Claude sessions use this route (they cannot push tags):
+
+    gh api -X POST repos/ArricksPropane/DraftHorse/actions/workflows/cut-release.yml/dispatches \
+      -f ref=main -f 'inputs[version]=X.Y.Z' -f 'inputs[commit]=<sha>'
+
+Either way the result is an UNSIGNED release; sign it as below.
+
 ## Release signing (admin machine — the key never leaves it)
 
 Releases are signed OFF-CI: CI builds, tests, and publishes unsigned assets

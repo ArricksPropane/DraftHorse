@@ -273,6 +273,8 @@ fleet machines trust the cert via trust-signing-cert.ps1). Detection rule:
 `HKLM\SOFTWARE\Clients\Mail\DraftHorse` → `DLLPath`. Sign the binaries first, then
 the installer that wraps them, always timestamped (`signtool /tr`).
 
+Release tags: cloud Claude sessions cannot push tags, so they start releases through `.github/workflows/cut-release.yml` (workflow_dispatch: version + full SHA on main; it tags with GITHUB_TOKEN and calls `installer-release.yml` via workflow_call, because a GITHUB_TOKEN tag push never fires the tag trigger — ARRICKS-32).
+
 Firewall, if egress is filtered: `accounts.google.com`, `oauth2.googleapis.com`,
 `www.googleapis.com`. `ENTERPRISE.md` now carries the correct allowlist (the
 upstream version listed `gmail.googleapis.com`, which broke sign-in — the

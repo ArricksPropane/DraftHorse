@@ -13,6 +13,18 @@ on:
         description: 'Dry run — build + sign but do not publish GitHub release'
         required: false
         default: 'false'
+  # ARRICKS-32: called by cut-release.yml after it creates the tag. A tag
+  # pushed with GITHUB_TOKEN does not fire the push trigger above (GitHub
+  # suppresses workflow runs for GITHUB_TOKEN events), so the caller invokes
+  # this workflow directly instead. Inside a called workflow github.event_name
+  # and github.ref are the CALLER's (workflow_dispatch / refs/heads/main), so
+  # every step below keys off inputs.tag, never the event name alone.
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and publish (e.g. v4.0.0-arricks.7)'
+        required: true
+        type: string
 
 # D-27 release pipeline. Tag-triggered on v* (e.g. v3.0.0). Produces a signed
 # DraftHorse-setup.exe and attaches it to the GitHub Release.
@@ -49,6 +61,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # workflow_call: build the tag cut-release.yml just created, not the
+          # caller's ref. Empty on push/dispatch runs, which keeps the default.
+          ref: ${{ inputs.tag }}
 
       - name: Setup Go 1.25
         uses: actions/setup-go@v5
@@ -104,10 +120,21 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq 'push') {
+          # Order matters: a workflow_call run reports the caller's
+          # event_name (workflow_dispatch), so inputs.tag is checked first.
+          $tag = "${{ inputs.tag }}"
+          if ($tag) {
+            $version = $tag -replace '^v',''
+            $publish = 'true'
+            $tagName = $tag
+          } elseif ("${{ github.event_name }}" -eq 'push') {
             $version = "${{ github.ref_name }}" -replace '^v',''
+            $publish = 'true'
+            $tagName = "${{ github.ref_name }}"
           } else {
             $version = "${{ inputs.version }}"
+            $publish = 'false'   # manual dispatch here is always a dry run
+            $tagName = ''
           }
           if (-not $version) { throw "Empty version — refusing to build." }
 
@@ -123,6 +150,8 @@ jobs:
           "version=$version"           | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
           $preStr = if ($isPrerelease) { 'true' } else { 'false' }
           "prerelease=$preStr"         | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          "publish=$publish"           | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          "tag=$tagName"               | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
           Write-Host "Release version: $version (prerelease: $preStr)"
 
       # Phase 11 plan 06 guard: prove this workflow would not ship e2e hooks.
@@ -296,9 +325,12 @@ jobs:
           Get-ChildItem release-bins | ForEach-Object { Write-Host "  $($_.Name)  $($_.Length) bytes" }
 
       - name: Attach installer + SHA256SUMS.txt to GitHub Release
-        if: ${{ github.event_name == 'push' && (github.event.inputs.dry_run != 'true') }}
+        if: ${{ steps.version.outputs.publish == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
+          # Explicit: on a workflow_call run github.ref is refs/heads/main,
+          # which the action would otherwise try to use as the tag.
+          tag_name: ${{ steps.version.outputs.tag }}
           files: |
             ${{ steps.final.outputs.path }}
             SHA256SUMS.txt
@@ -310,7 +342,7 @@ jobs:
           body_path: .github/release-template.md
 
       - name: Upload release artifact (workflow_dispatch dry-run debug)
-        if: ${{ github.event_name == 'workflow_dispatch' || github.event.inputs.dry_run == 'true' }}
+        if: ${{ steps.version.outputs.publish != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: DraftHorse-setup-release-${{ github.sha }}
