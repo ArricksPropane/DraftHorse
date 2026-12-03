@@ -246,3 +246,43 @@ word and I will do them as a second series.
 | R10 | Retry cap for permanent failures in Auto mode | needs care not to mask transient errors |
 | R11 | Gate `GOMAPI_DEBUG_BROWSER_ARGS` behind a build tag | touches the vendored WebView2 fork |
 | R12 | Make ldflags credentials win over env vars | trivial |
+
+---
+
+## ARRICKS-33 — one-click "Install update" (2026-12-03)
+
+Dave asked whether the update button could fetch and install the latest
+release. Chosen design (of three offered): **button + Windows admin prompt**.
+
+- `update_install.go` (pure, unit-tested): builds the asset URL from the
+  hardcoded owner/repo and a regex-validated version (exact tag, not
+  `/latest/`), downloads `SHA256SUMS.txt` and `DraftHorse-setup.exe` into
+  `%LOCALAPPDATA%\DraftHorse\updates` with size caps, checks the hash, then
+  requires the Authenticode signer thumbprint to equal
+  `updateSignerThumbprint`. Every failure refuses to launch.
+- `update_install_windows.go`: the file is held open with `FILE_SHARE_READ`
+  only from hashing until launch (no swap between verify and UAC);
+  `WinVerifyTrust` must fully succeed (digest + trusted root — fleet PCs
+  trust the cert via `trust-signing-cert.ps1`) and the leaf signer is read
+  back via `WTHelper*`; launch is `ShellExecute "runas" /S`. The installer's
+  existing EnsureAppNotRunning closes the app and ARRICKS-19 relaunches it.
+- Tray row reads "Install update" and the panel gets an "Install update"
+  button — only when the pin is set; otherwise both behave exactly as before.
+
+Why this does not reintroduce house rule 1's problem: the removed updater
+was unattended, ran as SYSTEM, and trusted a same-origin manifest. This is
+click-only, unprivileged until a person approves UAC, persistent nowhere,
+and trusts only a signature whose key never touches GitHub.
+
+**Not done here / needs Dave:** the pin ships empty (button disabled) until
+the public cert's thumbprint is filled in; no published release so far is
+signed, so `sign-release.ps1` must run on a release before it is installable;
+releases must be marked full releases (not pre-release) to be offered.
+Known residual risk: someone controlling the repo could re-upload an OLDER
+signed installer under a newer tag (a downgrade) — acceptable for now; a
+version-resource check would close it.
+
+**Unverified:** written and cross-compiled (`GOOS=windows go vet`, 386 and
+amd64) and the decision logic tested on Linux; the WinVerifyTrust/UAC path
+has not run on Windows — CI's Go tests and a manual click on a test PC are
+the real check.

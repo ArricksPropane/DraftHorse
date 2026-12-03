@@ -21,12 +21,21 @@
     dedicated route/settings page (phase D-05 keeps it lightweight).
   - D-04 silent-failure rule: the manual check wrapper swallows errors;
     we never render a red "check failed" state from the UI.
-  - Copy is v3-focused and manual-install oriented (D-03): no "Quit and
-    install", no staged installer helper.
+  - ARRICKS-33: when the build pins the signing certificate
+    (canInstallUpdate), the primary action is "Install update": the Go side
+    downloads, verifies the hash + pinned Authenticode signature, and starts
+    the installer through the Windows administrator prompt. Click-only;
+    nothing installs in the background. A failure is shown inline, with the
+    download link kept as the fallback.
 -->
 <script lang="ts">
   import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
-  import { checkForUpdatesNow, type UpdateState } from '../settings';
+  import {
+    checkForUpdatesNow,
+    canInstallUpdate,
+    installUpdate,
+    type UpdateState,
+  } from '../settings';
 
   interface Props {
     update: UpdateState;
@@ -39,6 +48,27 @@
   let { update, onClose }: Props = $props();
 
   let checking = $state(false);
+  let canInstall = $state(false);
+  let installing = $state(false);
+  let installStarted = $state(false);
+  let installError = $state('');
+
+  $effect(() => {
+    canInstallUpdate().then((v) => (canInstall = v));
+  });
+
+  async function handleInstall() {
+    if (installing) return;
+    installing = true;
+    installError = '';
+    try {
+      const reason = await installUpdate();
+      if (reason) installError = reason;
+      else installStarted = true;
+    } finally {
+      installing = false;
+    }
+  }
 
   /** Render the last-checked timestamp in a user-friendly form. */
   const lastCheckedLabel = $derived(formatLastChecked(update.lastCheckedAt));
@@ -93,14 +123,42 @@
           A newer release is available:
           <strong>DraftHorse {update.latestVersion}</strong>.
         </p>
-        <p>
-          Download and run the installer manually to update — DraftHorse does not
-          install updates automatically in v3.0.
-        </p>
+        {#if canInstall}
+          <p>
+            Install it now: DraftHorse downloads the signed installer, checks it
+            really comes from Arrick's Propane, and Windows asks for administrator
+            approval. DraftHorse closes and reopens itself when it's done.
+          </p>
+        {:else}
+          <p>
+            Download and run the installer manually to update. DraftHorse does not
+            install updates by itself.
+          </p>
+        {/if}
+        {#if installStarted}
+          <p class="install-status" role="status">
+            Installer started. DraftHorse will close and reopen in a moment.
+          </p>
+        {/if}
+        {#if installError}
+          <p class="install-error" role="alert">
+            Update not installed: {installError}.
+          </p>
+        {/if}
         <div class="actions">
+          {#if canInstall}
+            <button
+              type="button"
+              class="primary link"
+              onclick={handleInstall}
+              disabled={installing || installStarted}
+            >
+              {installing ? 'Downloading and checking…' : 'Install update'}
+            </button>
+          {/if}
           <button
             type="button"
-            class="primary link"
+            class={canInstall ? 'secondary link' : 'primary link'}
             onclick={openInstaller}
           >
             Download installer (DraftHorse-setup.exe)
@@ -209,6 +267,18 @@
   .secondary {
     background: #eee;
     color: var(--c-text);
+  }
+  .link:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .install-status {
+    font-size: 0.9rem;
+    color: #1d6b2f;
+  }
+  .install-error {
+    font-size: 0.9rem;
+    color: #a12020;
   }
   .status {
     display: grid;

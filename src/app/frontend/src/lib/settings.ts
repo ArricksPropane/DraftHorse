@@ -22,6 +22,8 @@ import {
   GetPausedState,
   GetUpdateState,
   CheckForUpdatesNow,
+  CanInstallUpdate,
+  InstallUpdate,
   GetDefaultsStatus,
   OpenDefaultAppsSettings,
 } from '../../wailsjs/go/main/App';
@@ -167,6 +169,33 @@ export async function checkForUpdatesNow(): Promise<void> {
     await (CheckForUpdatesNow as unknown as (...args: any[]) => Promise<void>)();
   } catch {
     // D-04: transient failures stay silent to the user.
+  }
+}
+
+/**
+ * ARRICKS-33 — whether this build can install updates itself (the signing
+ * certificate is pinned). False → the panel keeps the download link.
+ */
+export async function canInstallUpdate(): Promise<boolean> {
+  try {
+    return await CanInstallUpdate();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ARRICKS-33 — download, verify (hash + pinned signature) and launch the
+ * installer through the Windows administrator prompt. Resolves to '' when
+ * the installer started (it will close and relaunch DraftHorse), otherwise
+ * to a human-readable reason. Unlike the check, this is a deliberate click,
+ * so its failure IS shown to the user.
+ */
+export async function installUpdate(): Promise<string> {
+  try {
+    return await InstallUpdate();
+  } catch (e) {
+    return String(e);
   }
 }
 

@@ -173,10 +173,14 @@ func (a *App) onTrayReady() {
 	)
 	// D-06: manual action bypasses the 24h cadence.
 	mCheckNow := systray.AddMenuItem("Check for updates now", "Check GitHub for a newer release")
-	// The "Download" row only lights up when an update is available (D-03 + REL-04):
-	// clicking it opens the GitHub release page in the user's browser. It NEVER
-	// launches an installer, quits-and-installs, or replaces the running binary.
-	mDownload := systray.AddMenuItem("Download update", "Open the latest release page on GitHub")
+	// The update row only lights up when an update is available (REL-04).
+	// ARRICKS-33: when this build pins the signing certificate it reads
+	// "Install update" and, on a click, downloads + verifies the signed
+	// installer and launches it through the UAC prompt (update_install.go —
+	// only ever on a click, never in the background). Without a pin it is
+	// the original "Download update" row that opens the release page.
+	updateTitle, updateTip := trayUpdateActionLabel()
+	mDownload := systray.AddMenuItem(updateTitle, updateTip)
 	if !a.snapshotUpdateAvailable() {
 		mDownload.Hide()
 	}
@@ -251,10 +255,9 @@ func (a *App) onTrayReady() {
 				// the systray message pump on a network call.
 				go a.runTrayManualUpdateCheck(a.shutdownCtx)
 			case <-mDownload.ClickedCh:
-				// REL-04 + D-03: open browser to the release page. Never launch
-				// an installer or quit-and-install. The helper handles the
-				// URL choice and the silent-failure-on-browser-open case.
-				a.handleUpdateDownloadAction()
+				// ARRICKS-33: install (click-only, UAC-elevated, pinned
+				// signature) when configured; else open the release page.
+				a.handleTrayUpdateAction()
 			case <-mQuit.ClickedCh:
 				// requestQuit sets intentionalQuit=true so beforeClose lets Wails
 				// terminate (instead of routing back through hide-to-tray). Plan 03

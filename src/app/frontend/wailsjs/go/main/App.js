@@ -105,3 +105,11 @@ export function SignIn() {
 export function SignOut() {
   return window['go']['main']['App']['SignOut']();
 }
+
+export function CanInstallUpdate() {
+  return window['go']['main']['App']['CanInstallUpdate']();
+}
+
+export function InstallUpdate() {
+  return window['go']['main']['App']['InstallUpdate']();
+}

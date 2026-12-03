@@ -128,6 +128,19 @@ These encode decisions that cost real analysis. Do not undo them casually.
    no-op on purpose, so a task left behind by a prior upstream install cannot
    do anything. **Keep `un.RemoveScheduledTask`** in the uninstaller for the
    same reason.
+
+   **ARRICKS-33 "Install update" is not that updater, and must stay that way**
+   (`src/app/update_install*.go`, Dave's call 2026-12-03). It runs only on a
+   person's click, as the logged-on user, elevating through a normal UAC
+   prompt; it registers no task or service; and it trusts an installer only
+   if its Authenticode signer matches the pinned `updateSignerThumbprint`
+   (the key lives on the admin machine, never in GitHub) — `SHA256SUMS.txt`
+   is a corruption check only. An empty pin disables the button. Do not add a
+   timer, a startup trigger, a SYSTEM helper, or a hash-only trust path to
+   it. It follows full releases only (pre-releases skipped), and it refuses
+   CI's unsigned assets, so a release is installable only after
+   `sign-release.ps1` has replaced them.
+
 2. **`gitHubOwner` stays `ArricksPropane`** (`src/app/updates.go`), updated
    from `egkrateia247` when the repo moved to the company account 2026-08-28
    — the constant must always track OUR real slug, never a redirecting old

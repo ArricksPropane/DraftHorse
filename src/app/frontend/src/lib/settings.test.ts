@@ -11,6 +11,8 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   GetPausedState: vi.fn(),
   GetUpdateState: vi.fn(),
   CheckForUpdatesNow: vi.fn(),
+  CanInstallUpdate: vi.fn(),
+  InstallUpdate: vi.fn(),
 }));
 
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -27,6 +29,8 @@ import {
   GetPausedState,
   GetUpdateState,
   CheckForUpdatesNow,
+  CanInstallUpdate,
+  InstallUpdate,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import {
@@ -41,6 +45,8 @@ import {
   subscribePauseChanged,
   fetchUpdateState,
   checkForUpdatesNow,
+  canInstallUpdate,
+  installUpdate,
   subscribeUpdateState,
   type UpdateState,
 } from './settings';
@@ -194,5 +200,24 @@ describe('settings.ts', () => {
       off();
       expect(unsub).toHaveBeenCalledOnce();
     });
+  });
+});
+
+// ARRICKS-33 — one-click install wrappers.
+describe('one-click install wrappers', () => {
+  it('canInstallUpdate forwards the binding and falls back to false on rejection', async () => {
+    vi.mocked(CanInstallUpdate).mockResolvedValueOnce(true);
+    expect(await canInstallUpdate()).toBe(true);
+    vi.mocked(CanInstallUpdate).mockRejectedValueOnce(new Error('no binding'));
+    expect(await canInstallUpdate()).toBe(false);
+  });
+
+  it('installUpdate returns the backend reason, or "" when the installer started', async () => {
+    vi.mocked(InstallUpdate).mockResolvedValueOnce('');
+    expect(await installUpdate()).toBe('');
+    vi.mocked(InstallUpdate).mockResolvedValueOnce('installer signature rejected: not signed');
+    expect(await installUpdate()).toBe('installer signature rejected: not signed');
+    vi.mocked(InstallUpdate).mockRejectedValueOnce(new Error('boom'));
+    expect(await installUpdate()).toContain('boom');
   });
 });
