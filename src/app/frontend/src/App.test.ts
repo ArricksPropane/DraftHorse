@@ -355,14 +355,14 @@ describe('App.svelte — update UX (Phase 11-03)', () => {
     expect(await findByText(/last checked/i)).toBeInTheDocument();
   });
 
-  it('calls out that background update checks are enabled by default exactly once (D-08)', async () => {
+  it('calls out that automatic update checks are off by default exactly once (D-08, ARRICKS-06)', async () => {
     const { fetchUpdateState } = await import('./lib/settings');
     vi.mocked(fetchUpdateState).mockResolvedValueOnce(availableState);
     const { findByRole, findAllByText } = render(App);
     const openPanelBtn = await findByRole('button', { name: /view update|see details|open/i });
     await fireEvent.click(openPanelBtn);
 
-    const callouts = await findAllByText(/enabled by default/i);
+    const callouts = await findAllByText(/off by default/i);
     expect(callouts).toHaveLength(1);
   });
 

@@ -21,18 +21,17 @@ Gmail web compose prefilled from the URL and exits — no draft API call, no
 auth, still nothing ever sent. Fleet-wide default via GPO (no Intune):
 `docs/mailto-default-associations.xml`.
 
-Drafts open in a dedicated isolated Edge/Chrome profile (ARRICKS-21,
-`src/app/draftbrowser.go`, `%LOCALAPPDATA%\DraftHorse\browser-profile`, tray
-toggle, default on) — the fleet uses delegated per-location mailboxes, so the
-user's own browser session is the wrong account by design; IT signs the
-dedicated profile into the location account once. Falls back to the default
-browser when no Edge/Chrome exists. Do NOT bundle a browser (size, patching,
-Google blocks sign-in in embedded WebViews). **ARRICKS-28:** `--new-window` is
-deliberately NOT passed — Chromium's profile singleton then reuses the existing
-window (new tab, window raised) instead of stacking one window per scan. Tabs
-accumulate inside that window; closing them would need a CDP debug port on the
-profile holding the location mailbox's cookies, which was considered and
-rejected.
+Drafts open in the user's **default browser** (ARRICKS-31 retired the
+ARRICKS-21 dedicated Edge/Chrome profile after 4.0.0-arricks.6 — Dave no
+longer needed it). The link is AccountChooser + `?authuser=<email>`
+(`draftsListURL`, `src/app/draftlink.go`); never Gmail's `/mail/u/<email>/`
+path form, which hard-404s on this tenant (ARRICKS-22). The old
+`browser-profile` / `browser-profile-2` directories hold a signed-in session
+for the location mailbox, so `src/app/legacybrowser.go` deletes them at
+every startup and the uninstaller's step 7b removes them too — keep both
+until the fleet has long since passed arricks.7. If an isolated profile is
+ever wanted again, it is in git history (ARRICKS-21/28): do NOT bundle a
+browser, and do NOT pass `--new-window`.
 
 Toast XML is validated before it reaches XmlLite (ARRICKS-30,
 `src/app/toast_shim_windows.go`). **Every arrival toast in every log we have
@@ -54,13 +53,10 @@ Two Gmail accounts (V4 Phase 2, docs/V4-PLAN.md): both stay signed in; ONE is
 active and every scan drafts to it. The chooser is radio rows in the tray and
 a switcher in the window — never a prompt in the scan flow (Dave's explicit
 model). Per-slot state: credential entries (`oauth-tokens` / `oauth-tokens-2`
-under the `DraftHorse` service), signature caches + ARRICKS-29 scope flags,
-and — critically — dedicated browser profiles (`browser-profile`,
-`browser-profile-2`): the `/u/0` drafts URL is only correct because a profile
-holds exactly ONE Google session; never let two accounts share a profile.
-Slot 0 keeps the pre-V4 paths so migration and IT's signed-in profile carry
-over untouched. The active manager is pinned per Gmail call; a mid-drain
-switch is a documented benign race (see the accounts section in auth.go).
+under the `DraftHorse` service) and signature caches + ARRICKS-29 scope
+flags. Slot 0 keeps the pre-V4 names so migration carries over untouched.
+The active manager is pinned per Gmail call; a mid-drain switch is a
+documented benign race (see the accounts section in auth.go).
 
 A default-mail guard (ARRICKS-13, `src/app/defaultmail.go`) checks at startup
 and hourly that the Simple MAPI default still resolves to this app, and

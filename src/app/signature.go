@@ -113,7 +113,7 @@ func (a *App) fetchSignatureLocked(fetch func() (string, error)) (string, bool) 
 // cache lock held.
 //
 // A package var rather than a method so tests can swap it, mirroring the
-// openDraftURL / launchDraftInDedicatedBrowser seams in draftlink.go — a
+// openDraftURL seam in draftlink.go — a
 // unit test must not push a real toast through COM.
 var announceSignatureScope = func(a *App) {
 	emitSignatureScopeToast(a)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +14,9 @@ import (
 
 func TestDraftsListURL(t *testing.T) {
 	cases := []struct {
-		name      string
-		email     string
-		dedicated bool
-		want      string
+		name  string
+		email string
+		want  string
 	}{
 		{
 			// ARRICKS-27: the target is the Drafts LIST (fresh server
@@ -23,17 +24,9 @@ func TestDraftsListURL(t *testing.T) {
 			// hydrated API-created drafts without their attachment chip.
 			// ARRICKS-18/22: AccountChooser wrapper + authuser hint, never
 			// the /u/<email> path form (hard-404s on this tenant).
-			name:  "default browser: authuser hint inside AccountChooser",
+			name:  "authuser hint inside AccountChooser",
 			email: "dave@arrickspropane.com",
 			want:  "https://accounts.google.com/AccountChooser?Email=dave%40arrickspropane.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Ddave%2540arrickspropane.com%23drafts",
-		},
-		{
-			// ARRICKS-22: the dedicated profile holds exactly one session,
-			// so /u/0 is the location account by construction.
-			name:      "dedicated profile: u/0 inside AccountChooser",
-			email:     "dave@arrickspropane.com",
-			dedicated: true,
-			want:      "https://accounts.google.com/AccountChooser?Email=dave%40arrickspropane.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2Fu%2F0%2F%23drafts",
 		},
 		{
 			name:  "no email falls back to plain u/0",
@@ -44,8 +37,8 @@ func TestDraftsListURL(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			if got := draftsListURL(tc.email, tc.dedicated); got != tc.want {
-				t.Errorf("draftsListURL(%q, %v) = %q, want %q", tc.email, tc.dedicated, got, tc.want)
+			if got := draftsListURL(tc.email); got != tc.want {
+				t.Errorf("draftsListURL(%q) = %q, want %q", tc.email, got, tc.want)
 			}
 		})
 	}
@@ -55,7 +48,7 @@ func TestDraftsListURL(t *testing.T) {
 // Emails can't contain '&', but the input is whatever userinfo returned,
 // and the escaping is the invariant worth locking in.
 func TestDraftsListURLEscapesAccount(t *testing.T) {
-	got := draftsListURL("a&b@example.com", false)
+	got := draftsListURL("a&b@example.com")
 	u, err := url.Parse(got)
 	if err != nil {
 		t.Fatalf("url.Parse(%q): %v", got, err)
@@ -155,5 +148,45 @@ func TestOpenDraftInBrowserSettingDefaults(t *testing.T) {
 	}
 	if got := loadSettings(); got.OpenDraftInBrowser {
 		t.Error("OpenDraftInBrowser=false should survive a settings load")
+	}
+}
+
+// ARRICKS-23 delay setting (moved here from draftbrowser_test.go when
+// ARRICKS-31 removed the dedicated browser profile).
+func TestDraftOpenDelaySettingDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+
+	// First run → 4000ms.
+	if got := loadSettings(); got.DraftOpenDelayMs != 4000 {
+		t.Errorf("DraftOpenDelayMs first-run default = %d, want 4000", got.DraftOpenDelayMs)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "DraftHorse"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "DraftHorse", "settings.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Absent field (pre-3.8 file) → 4000.
+	write(`{"mode":"manual"}`)
+	if got := loadSettings(); got.DraftOpenDelayMs != 4000 {
+		t.Errorf("absent field = %d, want 4000", got.DraftOpenDelayMs)
+	}
+	// Explicit 0 disables the delay.
+	write(`{"mode":"manual","draft_open_delay_ms":0}`)
+	if got := loadSettings(); got.DraftOpenDelayMs != 0 {
+		t.Errorf("explicit 0 = %d, want 0", got.DraftOpenDelayMs)
+	}
+	// Field-typo clamps.
+	write(`{"mode":"manual","draft_open_delay_ms":-5}`)
+	if got := loadSettings(); got.DraftOpenDelayMs != 0 {
+		t.Errorf("negative clamp = %d, want 0", got.DraftOpenDelayMs)
+	}
+	write(`{"mode":"manual","draft_open_delay_ms":999999}`)
+	if got := loadSettings(); got.DraftOpenDelayMs != 60000 {
+		t.Errorf("upper clamp = %d, want 60000", got.DraftOpenDelayMs)
 	}
 }

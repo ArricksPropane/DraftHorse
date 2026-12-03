@@ -98,6 +98,9 @@ drafts to the active account. Zero prompts in the scan flow.
   one session; two accounts in one profile silently opens the wrong mailbox.
   Existing profile migrates to slot 1. IT signs profile 2 in once, same as
   the ARRICKS-21 runbook step.
+  *Superseded by ARRICKS-31 (after 4.0.0-arricks.6): the dedicated
+  profiles were retired; drafts open in the default browser with the
+  `authuser` hint, and the app deletes the old profile directories.*
 - **Per-account state**: signature cache (ARRICKS-24) and the scope-missing
   flag (ARRICKS-29) become per-slot; sign-out resets only that slot.
 - **Surfaces that name the account**: tray tooltip shows the active account;

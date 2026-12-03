@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -134,6 +135,11 @@ func (a *App) startup(ctx context.Context) {
 	// moves: the log file (APPDATA), the queue watcher (LOCALAPPDATA), the
 	// keyring (bootstrapAuth), and the HKCU heal mirror (defaultmail guard).
 	migrateLegacyState()
+	// ARRICKS-31: the retired dedicated browser profiles hold a signed-in
+	// session for the location mailbox; scrub them (legacybrowser.go).
+	for _, n := range removeLegacyBrowserProfiles(os.Getenv("LOCALAPPDATA")) {
+		logInfo("startup: %s", n)
+	}
 
 	a.ctx = ctx
 	a.shutdownCtx, a.shutdownCancel = context.WithCancel(context.Background())

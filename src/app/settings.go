@@ -34,12 +34,10 @@ type AppSettings struct {
 	UpdateChecksEnabled bool   `json:"update_checks_enabled"`        // ARRICKS-06 default off
 	LastUpdateCheck     string `json:"last_update_check,omitempty"`  // RFC3339, "" = never checked
 	OpenDraftInBrowser  bool   `json:"open_draft_in_browser"`        // ARRICKS-08 default on
-	// ARRICKS-21: open drafts in DraftHorse's own isolated Edge/Chrome
-	// profile (signed into the location account once by IT) instead of the
-	// user's default browser. Default on — the fleet model is delegated
-	// per-location mailboxes, where the user's own browser session is the
-	// wrong account by design.
-	DraftBrowserDedicated bool `json:"draft_browser_dedicated"`
+	// ARRICKS-31: the ARRICKS-21 `draft_browser_dedicated` field is gone
+	// (drafts always open in the default browser). Older settings files
+	// still carry it; json.Unmarshal ignores unknown keys, and the next save
+	// drops it.
 	// ARRICKS-23: milliseconds to wait between draft creation and the
 	// browser open. Gmail's web client syncs API-created drafts on its own
 	// schedule — open the compose view too fast and it renders without the
@@ -70,9 +68,6 @@ func defaultAppSettings() AppSettings {
 		// finishing the draft in Gmail, so surfacing it immediately saves
 		// the hunt through mail.google.com. Toggleable from the tray menu.
 		OpenDraftInBrowser: true,
-		// ARRICKS-21: see the field comment. Falls back to the default
-		// browser automatically when no Edge/Chrome is found.
-		DraftBrowserDedicated: true,
 		// ARRICKS-23: see the field comment.
 		DraftOpenDelayMs: 4000,
 	}
@@ -105,9 +100,8 @@ func loadSettings() AppSettings {
 		UpdateChecksEnabled *bool  `json:"update_checks_enabled"`
 		LastUpdateCheck     string `json:"last_update_check"`
 		OpenDraftInBrowser  *bool  `json:"open_draft_in_browser"`
-		DraftBrowserDedicated *bool `json:"draft_browser_dedicated"`
-		DraftOpenDelayMs      *int  `json:"draft_open_delay_ms"`
-		ActiveAccount         *int  `json:"active_account"`
+		DraftOpenDelayMs    *int   `json:"draft_open_delay_ms"`
+		ActiveAccount       *int   `json:"active_account"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		logError("settings: parse error, using defaults: %v", err)
@@ -125,10 +119,6 @@ func loadSettings() AppSettings {
 	// false = user opted out via the tray toggle.
 	if raw.OpenDraftInBrowser != nil {
 		out.OpenDraftInBrowser = *raw.OpenDraftInBrowser
-	}
-	// ARRICKS-21: absent (pre-3.7 settings files) → default true.
-	if raw.DraftBrowserDedicated != nil {
-		out.DraftBrowserDedicated = *raw.DraftBrowserDedicated
 	}
 	// V4: absent (pre-4.0 files) → slot 0; anything but 0/1 clamps to 0.
 	if raw.ActiveAccount != nil && *raw.ActiveAccount == 1 {

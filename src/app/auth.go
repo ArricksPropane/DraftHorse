@@ -174,13 +174,12 @@ func NewAuthManager() *AuthManager {
 	return NewAuthManagerWithStore(keyringStoreFactory())
 }
 
-// slotSuffix is THE per-slot naming rule, shared by the credential entry and
-// the dedicated browser profile: slot 0 keeps the pre-V4 names ("" suffix)
-// so migration and IT's signed-in profile carry over; every other slot gets
-// "-<n+1>". One function so a slot can never fail OPEN onto slot 0's names
-// (review 2026-08-28: two independent `if slot == 1` checks defaulted any
-// other value to slot 0's profile and credential — the one collision the
-// /u/0 drafts URL cannot survive).
+// slotSuffix is THE per-slot naming rule for the credential entry (it also
+// named the ARRICKS-21 browser profiles until ARRICKS-31 removed them):
+// slot 0 keeps the pre-V4 names ("" suffix) so migration carries over;
+// every other slot gets "-<n+1>". One function so a slot can never fail OPEN
+// onto slot 0's names (review 2026-08-28: two independent `if slot == 1`
+// checks defaulted any other value to slot 0's credential).
 func slotSuffix(slot int) string {
 	if slot <= 0 {
 		return ""
