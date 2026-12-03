@@ -268,8 +268,9 @@ The follow-up items originally listed here landed as one series:
 
 All-users install, `DraftHorse-setup.exe /S`, deployed via ScreenConnect
 (per-machine runbook in ENTERPRISE.md; releases are self-signed — see
-scripts/signing/: signed only on Dave's admin machine by sign-release.ps1,
-never with GitHub secrets; fleet machines trust the cert via trust-signing-cert.ps1). Detection rule:
+scripts/signing/: signed only on Dave's admin machine, which is a Mac, by
+sign-release.sh (osslsigncode + Homebrew makensis; sign-release.ps1 is the
+Windows twin, ARRICKS-34), never with GitHub secrets; fleet machines trust the cert via trust-signing-cert.ps1). Detection rule:
 `HKLM\SOFTWARE\Clients\Mail\DraftHorse` → `DLLPath`. Sign the binaries first, then
 the installer that wraps them, always timestamped (`signtool /tr`).
 

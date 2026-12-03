@@ -170,6 +170,20 @@ compromised, the worst case is an unsigned build that fails validation on
 fleet machines — nothing fleet-trusted can be produced outside that one
 machine. Archive the signed installer + SHA256SUMS with each release record.
 
+**Signing from a Mac** (the current admin machine): the same flow ships as
+bash scripts. One-time: `brew install osslsigncode makensis jq`, then run
+`scripts/signing/new-signing-cert.sh` in `~/DraftHorse-signing` (creates the
+`.pfx` key, the public `.cer`, and prints the thumbprint). Each release:
+
+    scripts/signing/sign-release.sh vX.Y.Z
+
+It downloads and hash-checks CI's files, signs them with osslsigncode
+(timestamped), rebuilds the installer with Homebrew's makensis from the
+signed binaries, signs it, and replaces the release assets after asking.
+Run it from a checkout of the commit the tag points at (or later, if only
+scripts/docs changed). Install the signed installer on one test PC before
+the rest: it was rebuilt by a different NSIS build than CI's.
+
 ## Per-machine install runbook (ScreenConnect)
 
 Run in an elevated session on each machine, in this order:
