@@ -336,6 +336,33 @@ and basic profile. The app cannot send, delete, or read mail.
 > unsigned drafts until the user signs out and back in once (Sign out in
 > the app window, then sign in). Draft creation itself is unaffected.
 
+## DNS: "no such host" / "Draft failed — Network error"
+
+Symptom: drafts fail with **Network error** and `app.log` shows
+`lookup oauth2.googleapis.com: no such host`, while `nslookup` against the
+DC resolves fine and the browser works. `ipconfig /flushdns` fixes it at once.
+
+Cause: the Windows DNS Client cached a "name does not exist" answer. The app
+resolves through that client (like `ping` / `Resolve-DnsName`); `nslookup`
+and browser secure-DNS bypass it, which is why they look healthy. Seen on one
+PC 2026-12-02 and 2026-12-04.
+
+App-side (ARRICKS-31): on a "no such host" failure the app flushes the
+resolver cache itself (at most once a minute) and logs
+`dns: ... flushed the Windows DNS resolver cache`; Auto mode's next retry then
+succeeds. Queued scans are never lost to this — network failures retry and
+never count toward the permanent-failure cap.
+
+Root cause is on the network side. On a PC that keeps doing this:
+
+1. `Get-DnsClientServerAddress -AddressFamily IPv4` — every connected adapter
+   should list only the domain controllers. A second adapter (Wi-Fi, VPN,
+   dock NIC, Hyper-V) or a secondary DNS server pointing at the router/ISP is
+   the usual source of the bad answer; point it at the DCs or disable it.
+2. Optional belt-and-braces: stop Windows caching negative answers
+   (Microsoft-documented, reboot to apply):
+   `reg add HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters /v MaxNegativeCacheTtl /t REG_DWORD /d 0 /f`
+
 ## OAuth loopback firewall rule
 
 Sign-in opens a short-lived loopback listener on `127.0.0.1` (ephemeral

@@ -1009,6 +1009,7 @@ func (a *App) signInManager(am *AuthManager, slot int) error {
 	defer am.refresh.Unlock()
 	if err := am.signInLocked(a.ctx); err != nil {
 		logError("oauth sign-in (slot %d) failed: %v", slot, err)
+		healDNSAfterFailure(err) // ARRICKS-31: token exchange hits oauth2.googleapis.com
 		return err
 	}
 	if am == a.activeAuth() {
