@@ -104,7 +104,41 @@ func (a *App) startTray() {
 	go func() {
 		runtime.LockOSThread()
 		// systray.Run blocks here, pumping messages on this locked thread.
-		systray.Run(a.onTrayReady, func() {})
+		systray.Run(a.onTrayReady, a.onTrayExit)
+	}()
+}
+
+// trayExitForceAfter bounds how long a tray-initiated quit may take before
+// the process is terminated outright. runBoundedDrain already caps the
+// watcher drain at 2s; this is the backstop for a Wails quit that never
+// completes. Variable so tests can shrink it.
+var trayExitForceAfter = 5 * time.Second
+
+// onTrayExit runs (on the tray goroutine) whenever systray's hidden window is
+// destroyed. Our own shutdown triggers it via trayEnd → systray.Quit, but so
+// does any WM_CLOSE sent to that window from outside — notably the
+// installer's graceful `taskkill /IM DraftHorse.exe` (EnsureAppNotRunning),
+// which posts WM_CLOSE to every top-level window of the process.
+//
+// ARRICKS-36: before this, the empty onExit meant an external WM_CLOSE
+// removed the tray icon while the Wails window — which received its own
+// WM_CLOSE and hid itself as if the X button had been clicked — kept the
+// process alive with no icon and no way to quit. The installer then timed
+// out and aborted. A DraftHorse with no tray icon is unreachable, so an
+// external tray close is treated as a real quit request.
+func (a *App) onTrayExit() {
+	if a.shuttingDown.Load() || a.intentionalQuit.Load() {
+		// Our own quit path (tray Quit menu or Wails shutdown) — nothing to do.
+		return
+	}
+	logInfo("tray window closed externally (installer or taskkill); quitting")
+	// Off the tray goroutine: wruntime.Quit must not run inside systray's
+	// window procedure, which is where this callback fires.
+	go func() {
+		a.requestQuit()
+		time.Sleep(trayExitForceAfter)
+		logError("quit after external tray close did not finish in %s; forcing exit", trayExitForceAfter)
+		exitProcess(0)
 	}()
 }
 

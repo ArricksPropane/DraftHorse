@@ -507,8 +507,10 @@ FunctionEnd
 ; `tasklist` (core Windows tool, no plugin) for detection and `taskkill`
 ; WITHOUT /F for graceful shutdown — WM_CLOSE maps to the same
 ; intentionalQuit path in src/app/main.go that the tray "Quit" menu item
-; triggers. Polls every 500ms up to 20 iterations (10s budget) for the
-; process to exit; aborts on timeout.
+; triggers (and, since ARRICKS-36, an external close of the tray window).
+; Polls every 500ms up to 20 iterations (10s budget) for the process to
+; exit; on timeout it force-terminates (taskkill /F) and polls 5s more,
+; aborting only if even that fails.
 ;
 ; Image-name match only (no WMIC path-narrowing) — DraftHorse.exe is unique
 ; enough in practice that a duplicate unrelated process is an acceptable
@@ -574,13 +576,38 @@ EANR_PollLoop:
   Goto EANR_PollLoop
 
 EANR_Timeout:
-  DetailPrint "ERROR: DraftHorse.exe did not exit within 10s"
+  ; ARRICKS-36 — graceful close did not finish. Builds before ARRICKS-36
+  ; (every 4.0.0-arricks release through .9) never exit on WM_CLOSE: the
+  ; tray icon goes away but the hidden window keeps the process alive, so
+  ; upgrading any of them always lands here. Force-terminate rather than
+  ; abort; the queue lives on disk and a scan is never lost by this.
+  DetailPrint "DraftHorse.exe did not exit within 10s — forcing (taskkill /F)"
+  nsExec::ExecToStack 'taskkill /F /IM DraftHorse.exe'
+  Pop $1
+  Pop $1
+  StrCpy $0 0
+EANR_ForcePoll:
+  Sleep 500
+  nsExec::ExecToStack 'tasklist /FI "IMAGENAME eq DraftHorse.exe" /NH /FO CSV'
+  Pop $1
+  Pop $1
+  Push $1
+  Push "DraftHorse.exe"
+  Call StrContains
+  Pop $1
+  StrCmp $1 "0" EANR_Exited
+  IntOp $0 $0 + 1
+  IntCmp $0 10 EANR_ForceFailed
+  Goto EANR_ForcePoll
+
+EANR_ForceFailed:
+  DetailPrint "ERROR: DraftHorse.exe still running after forced termination"
   Pop $1
   Pop $0
   IfSilent EANR_SilentAbort
-  MessageBox MB_OK|MB_ICONSTOP "DraftHorse did not close within 10 seconds. Please close it manually and re-run the installer."
+  MessageBox MB_OK|MB_ICONSTOP "DraftHorse could not be closed. Please end DraftHorse.exe in Task Manager and re-run the installer."
 EANR_SilentAbort:
-  Abort "DraftHorse.exe still running after 10s close poll."
+  Abort "DraftHorse.exe still running after graceful close and taskkill /F."
 
 EANR_Exited:
   DetailPrint "DraftHorse.exe exited after $0 poll iterations"
@@ -1327,13 +1354,38 @@ unEANR_PollLoop:
   Goto unEANR_PollLoop
 
 unEANR_Timeout:
-  DetailPrint "ERROR: DraftHorse.exe did not exit within 10s"
+  ; ARRICKS-36 — graceful close did not finish. Builds before ARRICKS-36
+  ; (every 4.0.0-arricks release through .9) never exit on WM_CLOSE: the
+  ; tray icon goes away but the hidden window keeps the process alive, so
+  ; upgrading any of them always lands here. Force-terminate rather than
+  ; abort; the queue lives on disk and a scan is never lost by this.
+  DetailPrint "DraftHorse.exe did not exit within 10s — forcing (taskkill /F)"
+  nsExec::ExecToStack 'taskkill /F /IM DraftHorse.exe'
+  Pop $1
+  Pop $1
+  StrCpy $0 0
+unEANR_ForcePoll:
+  Sleep 500
+  nsExec::ExecToStack 'tasklist /FI "IMAGENAME eq DraftHorse.exe" /NH /FO CSV'
+  Pop $1
+  Pop $1
+  Push $1
+  Push "DraftHorse.exe"
+  Call un.StrContains
+  Pop $1
+  StrCmp $1 "0" unEANR_Exited
+  IntOp $0 $0 + 1
+  IntCmp $0 10 unEANR_ForceFailed
+  Goto unEANR_ForcePoll
+
+unEANR_ForceFailed:
+  DetailPrint "ERROR: DraftHorse.exe still running after forced termination"
   Pop $1
   Pop $0
   IfSilent unEANR_SilentAbort
-  MessageBox MB_OK|MB_ICONSTOP "DraftHorse did not close within 10 seconds. Please close it manually and re-run the uninstaller."
+  MessageBox MB_OK|MB_ICONSTOP "DraftHorse could not be closed. Please end DraftHorse.exe in Task Manager and re-run the uninstaller."
 unEANR_SilentAbort:
-  Abort "DraftHorse.exe still running after 10s close poll."
+  Abort "DraftHorse.exe still running after graceful close and taskkill /F."
 
 unEANR_Exited:
   DetailPrint "DraftHorse.exe exited after $0 poll iterations"
