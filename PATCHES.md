@@ -349,3 +349,23 @@ installer asked to close DraftHorse, the tray icon vanished, and
 **Unverified:** cross-compiled (`GOOS=windows go vet`, `go test -c`); the
 new tests in `tray_exit_test.go` run in CI, not here. `makensis` compiles
 the installer with the same single warning as before.
+
+## ARRICKS-37 — accounts still nameless until relaunch after ARRICKS-35 (2026-12-09)
+
+Dave still had to quit and relaunch before the account names appeared, in
+both the tray and the window. ARRICKS-35's hydrate loop gave up after about
+13 minutes (0s, 10s, 30s, 2m, 10m). That is shorter than the Windows DNS
+negative-cache TTL (15 minutes by default), and this is the PC with the
+recurring "no such host" problem (ARRICKS-31). A logon that cached a failed
+lookup could outlast every retry. Relaunching later worked because by then
+the cache had expired or been flushed. Not yet confirmed from app.log; the
+log has been requested.
+
+- The hydrate loop never gives up while a slot is signed in without a name:
+  after the first delays it retries every 5 minutes until it succeeds, the
+  slot signs out, or the app quits.
+- Showing the window calls `hydrateAllAccounts`, which starts a loop or
+  wakes a sleeping one, so opening the app fixes a missing name right away.
+- The window re-reads auth and the account roster on focus and visibility
+  change. An `auth-changed` event sent while the webview was loading or
+  hidden is no longer the only way it learns the names.

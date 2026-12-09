@@ -170,6 +170,26 @@
       (e) => { errorMsg = (e as Error)?.message ?? 'queue fetch failed'; },
     ));
 
+    // ARRICKS-37: re-read auth + roster whenever the window comes back into
+    // view. An auth-changed emitted while the webview was still loading (or
+    // hidden) is otherwise lost, and showing the window also makes the Go
+    // side retry a missing account name.
+    const resync = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        auth = await fetchAuthStatus();
+      } catch {
+        // Non-fatal — the next auth-changed event corrects it.
+      }
+      await refreshAccounts();
+    };
+    window.addEventListener('focus', resync);
+    document.addEventListener('visibilitychange', resync);
+    unsubs.push(() => {
+      window.removeEventListener('focus', resync);
+      document.removeEventListener('visibilitychange', resync);
+    });
+
     // Queue error events from Go
     unsubs.push(EventsOn('queue-error', (msg: string) => { errorMsg = msg; }));
 
