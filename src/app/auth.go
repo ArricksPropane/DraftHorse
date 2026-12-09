@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/browser"
@@ -150,6 +151,11 @@ type AuthManager struct {
 	// the constructors; empty means keyringUser (pre-V4 constructors and
 	// tests that build AuthManager structs directly).
 	user string
+
+	// hydrating is set while a hydrateAccount retry loop is running for
+	// this manager, so a startup hydrate, a slot switch and a sign-in can
+	// all ask for the identity without stacking goroutines.
+	hydrating atomic.Bool
 }
 
 // keyringUserName returns the slot's credential username, defaulting to the
@@ -414,38 +420,77 @@ type userinfoResponse struct {
 	Name  string `json:"name"`
 }
 
+// errUserinfoUnauthorized marks a 401 from userinfo: the access token was
+// rejected even though its recorded expiry said it was still good.
+var errUserinfoUnauthorized = errors.New("userinfo: status 401")
+
 // fetchUserInfoLocked populates am.email / am.name from the userinfo endpoint.
-// Non-fatal: logged and swallowed if it fails (signed-in state still valid).
-// Caller must hold am.refresh.
-func (am *AuthManager) fetchUserInfoLocked(ctx context.Context) {
+// Non-fatal to its callers' sign-in state (the tokens stay valid either
+// way), but the error is returned so hydrateAccount can retry — before
+// ARRICKS-35 a single failed fetch left the identity blank until the next
+// launch. Caller must hold am.refresh.
+func (am *AuthManager) fetchUserInfoLocked(ctx context.Context) error {
 	if am.tokens == nil {
-		return
+		return ErrNotAuthenticated
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", userinfoEndpoint(), nil)
 	if err != nil {
 		logError("oauth userinfo: build request: %v", err)
-		return
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+am.tokens.AccessToken)
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		logError("oauth userinfo: %v", err)
-		return
+		healDNSAfterFailure(err) // ARRICKS-31: same stale-resolver failure as the token endpoint
+		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		logError("oauth userinfo: status 401")
+		return errUserinfoUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
 		logError("oauth userinfo: status %d", resp.StatusCode)
-		return
+		return fmt.Errorf("userinfo: status %d", resp.StatusCode)
 	}
 	var u userinfoResponse
 	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
 		logError("oauth userinfo decode: %v", err)
-		return
+		return err
 	}
 	am.email = u.Email
 	am.name = u.Name
 	logInfo("oauth: signed in as %s", am.email)
+	return nil
+}
+
+// hydrateIdentityLocked refreshes the access token if it is near or past
+// expiry, then fetches userinfo; a 401 forces one refresh and one retry.
+//
+// The refresh is the ARRICKS-35 fix. The inactive slot's tokens are loaded
+// from the credential store at startup WITHOUT a refresh, and nothing else
+// refreshes them while the slot stays inactive (the draft path and the
+// signature prime only touch the active manager). So whenever the app
+// starts more than an hour after that slot's token was last saved — every
+// morning, in practice — the stored access token is already expired,
+// userinfo answers 401, and the slot showed as "Account 2" in the window
+// and "(not signed in)" in the tray until something else happened to
+// refresh it. Caller must hold am.refresh.
+func (am *AuthManager) hydrateIdentityLocked(ctx context.Context) error {
+	if err := am.refreshIfNeededLocked(ctx); err != nil {
+		return err
+	}
+	err := am.fetchUserInfoLocked(ctx)
+	if !errors.Is(err, errUserinfoUnauthorized) || am.tokens == nil {
+		return err
+	}
+	am.tokens.Expiry = time.Now().Add(-time.Minute)
+	if err := am.refreshIfNeededLocked(ctx); err != nil {
+		return err
+	}
+	return am.fetchUserInfoLocked(ctx)
 }
 
 // signInLocked drives the full loopback + PKCE flow. Caller holds am.refresh.
@@ -505,7 +550,7 @@ func (am *AuthManager) signInLocked(parent context.Context) error {
 	}
 
 	// Userinfo is non-fatal — log if it fails, user is still signed in.
-	am.fetchUserInfoLocked(flowCtx)
+	_ = am.fetchUserInfoLocked(flowCtx)
 
 	logInfo("oauth: sign-in complete, token expires %s", token.Expiry.Format(time.RFC3339))
 	return nil
@@ -843,10 +888,13 @@ func (a *App) bootstrapAuth() <-chan struct{} {
 	go func() {
 		defer close(done)
 		am.refresh.Lock()
-		am.fetchUserInfoLocked(a.ctx)
+		_ = am.fetchUserInfoLocked(a.ctx)
 		am.refresh.Unlock()
 		a.emitAuthChanged()    // single emission, email/name populated
 		a.signalTrayRefresh() // tray reads SignedIn from auth.Status() — refresh after auth settles
+		// ARRICKS-35: a failed fetch (network not up yet at logon, a DNS
+		// hiccup) used to leave the header blank until the next launch.
+		a.hydrateAccount(am)
 	}()
 	return done
 }
@@ -964,10 +1012,20 @@ func (a *App) SetActiveAccount(slot int) error {
 	return nil
 }
 
+// hydrateRetryDelays is the wait before each hydrateAccount attempt: one
+// immediately, then backing off for a network that is not up yet (logon,
+// sleep/resume, a stale resolver). After the last attempt it gives up until
+// the next startup, slot switch or sign-in asks again. A var so tests can
+// shorten it.
+var hydrateRetryDelays = []time.Duration{0, 10 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
 // hydrateAccount fetches userinfo for a manager that has tokens but no
-// email yet — the inactive slot after startup, or a slot just activated —
-// and re-emits so the tray rows, header and switcher show the address.
-// No-op when there is nothing to fetch or the identity is already known.
+// email yet — the inactive slot after startup, a slot just activated, or a
+// sign-in whose own userinfo call failed — and re-emits so the tray rows,
+// header and switcher show the address. Refreshes an expired access token
+// first and retries on failure (ARRICKS-35; see hydrateIdentityLocked).
+// No-op when there is nothing to fetch, the identity is already known, or a
+// loop for this manager is already running.
 // Async: never blocks the caller (tray goroutine, Wails binding, startup).
 func (a *App) hydrateAccount(am *AuthManager) {
 	if am == nil {
@@ -977,16 +1035,52 @@ func (a *App) hydrateAccount(am *AuthManager) {
 	if !st.Authenticated || st.Email != "" {
 		return
 	}
+	if !am.hydrating.CompareAndSwap(false, true) {
+		return
+	}
+	ctx := a.shutdownCtx
+	if ctx == nil {
+		ctx = a.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
-		ctx := a.ctx
-		if ctx == nil {
-			ctx = context.Background()
+		defer am.hydrating.Store(false)
+		for attempt, delay := range hydrateRetryDelays {
+			if delay > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay):
+				}
+			}
+			am.refresh.Lock()
+			if am.tokens == nil || am.email != "" {
+				// Signed out, or someone else (a sign-in) filled it in.
+				am.refresh.Unlock()
+				return
+			}
+			err := am.hydrateIdentityLocked(ctx)
+			am.refresh.Unlock()
+			if err == nil {
+				a.emitAuthChanged()
+				a.signalTrayRefresh()
+				return
+			}
+			if errors.Is(err, ErrInvalidGrant) {
+				// Revoked or expired grant: the tokens are cleared, so the
+				// slot now honestly reads "not signed in".
+				logInfo("accounts: identity fetch found the sign-in expired")
+				if am == a.activeAuth() {
+					a.SetTrayError("sign-in expired")
+				}
+				a.emitAuthChanged()
+				a.signalTrayRefresh()
+				return
+			}
+			logError("accounts: identity fetch attempt %d failed: %v", attempt+1, err)
 		}
-		am.refresh.Lock()
-		am.fetchUserInfoLocked(ctx)
-		am.refresh.Unlock()
-		a.emitAuthChanged()
-		a.signalTrayRefresh()
 	}()
 }
 
@@ -1016,6 +1110,9 @@ func (a *App) signInManager(am *AuthManager, slot int) error {
 	}
 	a.emitAuthChanged()
 	a.signalTrayRefresh()
+	// ARRICKS-35: signInLocked's own userinfo call is single-shot; if it
+	// failed, keep trying so the new account gets its name without a relaunch.
+	a.hydrateAccount(am)
 	return nil
 }
 

@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -216,4 +218,130 @@ func TestActivatingATokenOnlySlotHydratesItsIdentity(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Errorf("activated slot never learned its email: %+v", a.accounts[1].Status())
+}
+
+// ARRICKS-35: startup loads the inactive slot's tokens without refreshing
+// them, so after a night off its access token is already expired. Hydrating
+// must refresh first, or userinfo 401s and the slot shows as "Account 2"
+// in the window and "(not signed in)" in the tray until a relaunch.
+func TestHydrateRefreshesAnExpiredInactiveSlotToken(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"fresh-1","expires_in":3600,"token_type":"Bearer"}`))
+	}))
+	defer tokenSrv.Close()
+	tokenEndpointOverride = tokenSrv.URL
+	t.Cleanup(func() { tokenEndpointOverride = "" })
+
+	userinfoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fresh-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"email":"two@x.com","name":"Two"}`))
+	}))
+	defer userinfoSrv.Close()
+	userinfoEndpointOverride = userinfoSrv.URL
+	t.Cleanup(func() { userinfoEndpointOverride = "" })
+
+	a, _, k1 := newTwoAccountApp()
+	a.accounts[0].tokens = &OAuthTokens{AccessToken: "tok-0", Expiry: time.Now().Add(time.Hour)}
+	a.accounts[0].email = "one@x.com"
+	// Slot 1 as startup leaves it the morning after: stale access token.
+	a.accounts[1].tokens = &OAuthTokens{AccessToken: "stale-1", RefreshToken: "r1", Expiry: time.Now().Add(-10 * time.Hour)}
+
+	a.hydrateAccount(a.accounts[1])
+	waitForEmail(t, a.accounts[1], "two@x.com")
+
+	if raw, err := k1.Get(keyringService, keyringUser2); err != nil || !strings.Contains(raw, "fresh-1") {
+		t.Errorf("refreshed slot-1 token not persisted to its own entry: %q %v", raw, err)
+	}
+	if got := trayAccountLabel(1, a.GetAccounts()); got != "Draft to: two@x.com" {
+		t.Errorf("tray row = %q", got)
+	}
+}
+
+// A failed fetch (network not up yet at logon) is retried instead of
+// leaving the identity blank until the next launch.
+func TestHydrateRetriesAfterATransientFailure(t *testing.T) {
+	old := hydrateRetryDelays
+	hydrateRetryDelays = []time.Duration{0, 10 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { hydrateRetryDelays = old })
+
+	var calls atomic.Int32
+	userinfoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"email":"two@x.com"}`))
+	}))
+	defer userinfoSrv.Close()
+	userinfoEndpointOverride = userinfoSrv.URL
+	t.Cleanup(func() { userinfoEndpointOverride = "" })
+
+	a, _, _ := newTwoAccountApp()
+	a.accounts[1].tokens = &OAuthTokens{AccessToken: "tok-1", Expiry: time.Now().Add(time.Hour)}
+
+	a.hydrateAccount(a.accounts[1])
+	waitForEmail(t, a.accounts[1], "two@x.com")
+}
+
+// A revoked grant found while hydrating clears the slot, so it honestly
+// reads "not signed in" everywhere instead of a nameless signed-in row.
+func TestHydrateClearsASlotWhoseGrantIsRevoked(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+	}))
+	defer tokenSrv.Close()
+	tokenEndpointOverride = tokenSrv.URL
+	t.Cleanup(func() { tokenEndpointOverride = "" })
+
+	a, _, _ := newTwoAccountApp()
+	a.accounts[1].tokens = &OAuthTokens{AccessToken: "stale-1", RefreshToken: "r1", Expiry: time.Now().Add(-time.Hour)}
+
+	a.hydrateAccount(a.accounts[1])
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && a.accounts[1].Status().Authenticated {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.accounts[1].Status().Authenticated {
+		t.Fatal("slot with a revoked grant still reads as signed in")
+	}
+	if got := trayAccountLabel(1, a.GetAccounts()); got != "Draft to: (not signed in)" {
+		t.Errorf("tray row = %q", got)
+	}
+}
+
+func TestTrayAccountLabelMatchesTheWindow(t *testing.T) {
+	cases := []struct {
+		info AccountInfo
+		want string
+	}{
+		{AccountInfo{Slot: 1}, "Draft to: (not signed in)"},
+		{AccountInfo{Slot: 1, Authenticated: true}, "Draft to: Account 2"},
+		{AccountInfo{Slot: 1, Authenticated: true, Name: "Two"}, "Draft to: Two"},
+		{AccountInfo{Slot: 1, Authenticated: true, Email: "two@x.com", Name: "Two"}, "Draft to: two@x.com"},
+	}
+	for _, c := range cases {
+		accts := []AccountInfo{{Slot: 0}, c.info}
+		if got := trayAccountLabel(1, accts); got != c.want {
+			t.Errorf("trayAccountLabel(%+v) = %q, want %q", c.info, got, c.want)
+		}
+	}
+	if got := trayAccountLabel(1, nil); got != "Draft to: (not signed in)" {
+		t.Errorf("missing slot = %q", got)
+	}
+}
+
+func waitForEmail(t *testing.T, am *AuthManager, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if am.Status().Email == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("slot never learned its email: %+v", am.Status())
 }

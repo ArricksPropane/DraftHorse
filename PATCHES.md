@@ -289,3 +289,29 @@ version-resource check would close it.
 amd64) and the decision logic tested on Linux; the WinVerifyTrust/UAC path
 has not run on Windows — CI's Go tests and a manual click on a test PC are
 the real check.
+
+## ARRICKS-35 — second account blank / "(not signed in)" until relaunch (2026-12-09)
+
+Seen on a test PC on 4.0.0-arricks.8: with two accounts signed in, the
+window listed the inactive one as "Account 2" (no address) and the tray
+said "Draft to: (not signed in)". Quitting and relaunching fixed it.
+
+- Root cause: at startup the inactive slot's tokens are loaded from the
+  credential store WITHOUT a refresh, and nothing refreshes them while the
+  slot stays inactive (the draft path and the signature prime only use the
+  active manager). `hydrateAccount` then called userinfo with that stored
+  access token. Any start more than an hour after the slot's token was last
+  saved got a 401, and the identity stayed blank for the whole session.
+  The same single-shot fetch also ran after sign-in and at bootstrap, so a
+  network blip there had the same effect.
+- Fix: `hydrateIdentityLocked` refreshes first (and forces one refresh on a
+  401). `hydrateAccount` retries with backoff (now, 10s, 30s, 2m, 10m),
+  one loop per manager, and also runs after a sign-in or bootstrap whose own
+  fetch failed. A revoked grant found there clears the slot so it honestly
+  reads signed out. Userinfo network failures now go through the ARRICKS-31
+  DNS heal like the token endpoint.
+- Tray: a signed-in slot with no address yet reads "Draft to: Account N",
+  matching the window, instead of "(not signed in)" (`trayAccountLabel`).
+
+**Unverified:** cross-compiled (`GOOS=windows go vet`); the Windows-only
+tests in `accounts_test.go` run in CI, not here.

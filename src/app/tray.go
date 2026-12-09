@@ -295,11 +295,7 @@ func (a *App) onTrayReady() {
 				// V4: account row titles + radio state track the roster.
 				accounts := a.GetAccounts()
 				for i, m := range []*systray.MenuItem{mAccount0, mAccount1} {
-					label := "Draft to: (not signed in)"
-					if i < len(accounts) && accounts[i].Email != "" {
-						label = "Draft to: " + accounts[i].Email
-					}
-					m.SetTitle(label)
+					m.SetTitle(trayAccountLabel(i, accounts))
 					if i < len(accounts) && accounts[i].Active {
 						m.Check()
 					} else {
@@ -386,4 +382,21 @@ func (a *App) SetTrayError(msg string) {
 // the tooltip is now fully computed by refreshTrayVisual via computeTrayVisual.
 func (a *App) SetTrayIdle(_ string) {
 	a.setLastError("")
+}
+
+// trayAccountLabel is the tray row title for account slot i. A slot that is
+// signed in but whose email has not arrived yet reads "Account N", the same
+// fallback the window's switcher uses. It used to read "(not signed in)",
+// so the tray and the window disagreed about the same account (ARRICKS-35).
+func trayAccountLabel(i int, accounts []AccountInfo) string {
+	if i >= len(accounts) || !accounts[i].Authenticated {
+		return "Draft to: (not signed in)"
+	}
+	if accounts[i].Email != "" {
+		return "Draft to: " + accounts[i].Email
+	}
+	if accounts[i].Name != "" {
+		return "Draft to: " + accounts[i].Name
+	}
+	return fmt.Sprintf("Draft to: Account %d", i+1)
 }
