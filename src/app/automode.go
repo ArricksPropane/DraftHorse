@@ -215,6 +215,7 @@ func (m *automode) draftOne(e mapi.EmailWithId) error {
 
 	if callErr != nil {
 		category := classifyAutomodeError(callErr)
+		healDNSAfterFailure(callErr) // ARRICKS-31
 		// QUICK-260423-tk6: log the raw error alongside the category so
 		// "attachment not found" and similar concrete failures surface in
 		// app.log instead of being demoted to the opaque "gmail" catchall.

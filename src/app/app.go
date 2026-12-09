@@ -615,6 +615,7 @@ func (a *App) CreateDraftForID(id string) error {
 	})
 	if callErr != nil {
 		category := classifyAutomodeError(callErr)
+		healDNSAfterFailure(callErr) // ARRICKS-31
 		// QUICK-260423-tk6: include the raw error alongside the category so
 		// Marc (and app.log triage) can distinguish "attachment not found"
 		// from a Gmail 5xx without tailing interceptor logs. The category
