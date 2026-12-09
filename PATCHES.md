@@ -369,3 +369,33 @@ log has been requested.
 - The window re-reads auth and the account roster on focus and visibility
   change. An `auth-changed` event sent while the webview was loading or
   hidden is no longer the only way it learns the names.
+
+## ARRICKS-38 — new app icon: Dave's draft-horse silhouette (2026-12-09)
+
+Dave supplied a new horse (a heavy draft horse, standing) to replace the
+trotting horse from ARRICKS-16. The source is committed as
+`assets/branding/DraftHorse-source.png` (256px, transparent background) and
+`scripts/generate-icons.py` now builds everything from it:
+
+- `DraftHorse-1024.png` is derived, no longer hand-supplied: background
+  haze (alpha 1..15) dropped, edge fringe recolored to the brand green, 4x
+  LANCZOS upscale with the alpha edge re-sharpened.
+- Brand green is the source's median fill, `(14, 72, 41)`, within a step of
+  the old `(16, 73, 42)`. Tray tint and badge colors are unchanged.
+- Small frames (16 and 24px) get a 1.5x alpha gain so the legs and mane stay
+  solid strokes on a dark taskbar instead of fading out.
+- The script now also writes the sign-in logo
+  (`frontend/.../drafthorse-logo.png`, ARRICKS-15), which was previously
+  outside it.
+- The installer and uninstaller now use the app icon (`MUI_ICON` /
+  `MUI_UNICON`) instead of the stock NSIS icon.
+
+Surfaces covered: exe resource (Explorer, Start menu, taskbar, window,
+Add/Remove Programs, `DraftHorse.mailto` DefaultIcon), the four tray states,
+toasts (`$INSTDIR\DraftHorse.ico` is the same file), installer, sign-in
+screen. Upgraded machines see the new exe icon after the installer's
+ARRICKS-17 icon-cache refresh.
+
+**Unverified:** no `makensis` here; installer-smoke CI is the compile check
+for the `MUI_ICON` lines. The tray SVGs in `assets/tray/sources/` are the
+pre-ARRICKS-16 envelopes and are not the source of anything; the script is.

@@ -1,8 +1,19 @@
 #!/usr/bin/env python3
-"""ARRICKS-16 — generate every app icon from the canonical brand art.
+r"""ARRICKS-16 — generate every app icon from the canonical brand art.
 
-Source of truth: assets/branding/DraftHorse-1024.png (green horse on a white
-rounded plate, transparent corners). Outputs:
+Source of truth: assets/branding/DraftHorse-source.png — Dave's draft-horse
+silhouette (ARRICKS-37, 2026-12-09), a 256px dark-green horse on a transparent
+background. Outputs:
+
+  assets/branding/DraftHorse-1024.png
+                                   the source cleaned (background-removal
+                                   haze dropped, edge fringe recolored to the
+                                   brand green) and upscaled 4x with the alpha
+                                   edge re-sharpened, so a solid silhouette
+                                   stays crisp. Everything below derives from
+                                   this file.
+  src/app/frontend/src/assets/images/drafthorse-logo.png
+                                   256px sign-in screen logo (ARRICKS-15)
 
   src/app/build/windows/icon.ico   multi-res app icon (16..256) — Wails embeds
                                    it as the exe resource, which Explorer, the
@@ -33,9 +44,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "assets/branding/DraftHorse-source.png"
 SRC = ROOT / "assets/branding/DraftHorse-1024.png"
 
-BRAND_GREEN = (16, 73, 42, 255)
+# The source art's own fill (median of its opaque pixels).
+BRAND_GREEN = (14, 72, 41, 255)
 # Tray glyphs render at 16px on dark taskbars — the brand green reads as
 # near-black there, so the tray tint is the same hue lifted ~20% lightness.
 TRAY_GREEN = (23, 102, 59, 255)
@@ -45,6 +58,25 @@ UPDATE_BLUE = (25, 118, 210, 255)
 
 APP_ICON_SIZES = [16, 24, 32, 48, 64, 128, 256]
 TRAY_SIZES = [16, 32, 48]
+
+
+def build_canonical() -> None:
+    """Clean and 4x-upscale the source silhouette into DraftHorse-1024.png.
+
+    The source's alpha carries a faint haze from background removal (alpha
+    1..15 well away from the horse) and a gray fringe on edge pixels. Drop
+    the haze, paint every kept pixel the brand green, upscale the alpha with
+    LANCZOS, then stretch it so the edge is ~1px of antialiasing instead of a
+    4px blur. The result is square-padded to 1024.
+    """
+    src = Image.open(SOURCE).convert("RGBA")
+    alpha = src.getchannel("A").point(lambda a: 0 if a < 16 else a)
+    big = alpha.resize((src.width * 4, src.height * 4), Image.LANCZOS)
+    big = big.point(lambda a: max(0, min(255, (a - 96) * 255 // 64)))
+    big = big.crop(big.getbbox())
+    art = Image.new("RGBA", big.size, BRAND_GREEN)
+    art.putalpha(big)
+    fit_square(art, 1024, pad_ratio=0.0).save(SRC)
 
 
 def horse_silhouette(src: Image.Image) -> Image.Image:
@@ -80,6 +112,18 @@ def fit_square(im: Image.Image, size: int, pad_ratio: float = 0.04) -> Image.Ima
     return out
 
 
+def firm_edges(im: Image.Image) -> Image.Image:
+    """Boost partial alpha on small frames. Downscaling to 16/24px turns the
+    legs and mane into 30-60% alpha smears that vanish on a dark taskbar;
+    a 1.5x alpha gain keeps them as solid strokes without changing the shape.
+    """
+    if im.width > 24:
+        return im
+    out = im.copy()
+    out.putalpha(im.getchannel("A").point(lambda a: min(255, a * 3 // 2)))
+    return out
+
+
 def badge(im: Image.Image, color: tuple) -> Image.Image:
     """Bottom-right status dot with a 1px-ish transparent ring for contrast."""
     size = im.width
@@ -112,13 +156,17 @@ def save_ico(path: Path, frames: list) -> None:
 
 
 def main() -> None:
+    build_canonical()
     src = Image.open(SRC)
 
-    # App icon: the full plated art (reads well at large sizes and in ARP).
-    plated = src.convert("RGBA")
-    app_frames = [fit_square(plated, s, pad_ratio=0.0) for s in APP_ICON_SIZES]
+    # App icon: the silhouette in the brand green, with a small margin so it
+    # sits like other shell icons rather than touching the frame edge.
+    art = src.convert("RGBA")
+    app_frames = [firm_edges(fit_square(art, s, pad_ratio=0.03)) for s in APP_ICON_SIZES]
     save_ico(ROOT / "src/app/build/windows/icon.ico", app_frames)
-    fit_square(plated, 512, pad_ratio=0.0).save(ROOT / "src/app/build/appicon.png")
+    fit_square(art, 512, pad_ratio=0.03).save(ROOT / "src/app/build/appicon.png")
+    fit_square(art, 256, pad_ratio=0.03).save(
+        ROOT / "src/app/frontend/src/assets/images/drafthorse-logo.png")
 
     # Tray states: bare silhouette, tinted, badged.
     mask = horse_silhouette(src)
@@ -132,13 +180,14 @@ def main() -> None:
         horse = tint(mask, body)
         frames = []
         for s in TRAY_SIZES:
-            frame = fit_square(horse, s)
+            frame = firm_edges(fit_square(horse, s))
             if dot is not None:
                 frame = badge(frame, dot)
             frames.append(frame)
         save_ico(ROOT / f"src/app/assets/tray/{name}.ico", frames)
 
-    print("generated: build/windows/icon.ico, build/appicon.png, 4 tray icons")
+    print("generated: DraftHorse-1024.png, build/windows/icon.ico, build/appicon.png, "
+          "drafthorse-logo.png, 4 tray icons")
 
 
 if __name__ == "__main__":
