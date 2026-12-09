@@ -12,9 +12,9 @@ both bitnesses.
 2. Run the installer as administrator. Elevation is required because it
    registers the machine-wide MAPI handler under `HKLM\SOFTWARE\Clients\Mail`.
 3. First launch: sign in with your Google account — the app opens your
-   default browser for OAuth consent (scope: create drafts only).
+   default browser for OAuth consent (scopes: create drafts and read your Gmail signature; it cannot send or read mail).
 
-Upgrading from any DraftHorse/DraftHorse 3.x install: just run the new
+Upgrading from any go-mapi or DraftHorse 3.x install: just run the new
 installer — it upgrades in place.
 
 ### Updating
