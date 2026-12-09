@@ -70,6 +70,11 @@ BrandingText "${PRODUCT_DISPLAY} ${PRODUCT_VERSION} — LGPL-3.0"
 ;------------------------------------------------------------------------------
 
 !include "MUI2.nsh"
+; ARRICKS-38 — installer and uninstaller wear the app icon instead of the
+; stock NSIS box. One file for both: makensis refuses an uninstaller icon
+; whose frame sizes differ from the installer's. Must precede the page macros.
+!define MUI_ICON   "${__FILEDIR__}\..\app\build\windows\icon.ico"
+!define MUI_UNICON "${__FILEDIR__}\..\app\build\windows\icon.ico"
 ; Phase 11.1 Plan 05 — D-07 / D-08 silent auto-update wiring.
 ;   FileFunc.nsh : ${GetParameters} + ${GetOptions} for /AUTOUPDATE=N parsing.
 ;   nsDialogs.nsh: nsDialogs::Create + ${NSD_*} for the AutoUpdate page checkbox.
