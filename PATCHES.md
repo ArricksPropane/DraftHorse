@@ -315,3 +315,37 @@ said "Draft to: (not signed in)". Quitting and relaunching fixed it.
 
 **Unverified:** cross-compiled (`GOOS=windows go vet`); the Windows-only
 tests in `accounts_test.go` run in CI, not here.
+
+## ARRICKS-36 — installer "closes" DraftHorse but the process keeps running (2026-12-09)
+
+Seen on a test PC installing 4.0.0-arricks.9 over a running copy: the
+installer asked to close DraftHorse, the tray icon vanished, and
+`DraftHorse.exe` stayed in Task Manager.
+
+- Root cause: the installer's graceful close is `taskkill /IM DraftHorse.exe`
+  (no `/F`), which posts WM_CLOSE to every top-level window of the process.
+  Two of them matter. fyne.io/systray's hidden window handles WM_CLOSE by
+  destroying itself and removing the icon, then calls our onExit, which was
+  an empty func. The Wails window routes WM_CLOSE to `beforeClose`, where
+  `intentionalQuit` is false, so it hides to tray exactly like the X button.
+  Net result: no icon, process alive, nothing left to quit it with. The
+  installer's 10s poll then timed out and it aborted (exit 2 when silent).
+  The ARRICKS-33 "Install update" button launches that same installer, so
+  it hit this too.
+- Why CI never caught it: Pester test 14 runs the installer over a running
+  copy, but the smoke build has no OAuth credentials and the app exits at
+  startup, so the "running" decoy is already gone.
+- App fix: `onTrayExit` (tray.go) is now systray's onExit. Unless our own
+  shutdown (`shuttingDown`, set first thing in `shutdown()`) or the tray
+  Quit menu (`intentionalQuit`) caused it, it calls `requestQuit`, with a
+  5s `os.Exit` backstop in case Wails' quit stalls.
+- Installer fix (both `EnsureAppNotRunning` copies): after the 10s graceful
+  poll, `taskkill /F` and poll 5s more; abort only if even that fails. This
+  is the part that matters for the rollout: every installed build through
+  arricks.9 still has the app bug, so upgrading them always reaches the
+  forced path (a ~10s wait, then the kill). The queue is on disk, so a
+  forced kill loses no scans.
+
+**Unverified:** cross-compiled (`GOOS=windows go vet`, `go test -c`); the
+new tests in `tray_exit_test.go` run in CI, not here. `makensis` compiles
+the installer with the same single warning as before.

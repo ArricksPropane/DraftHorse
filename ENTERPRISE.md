@@ -285,7 +285,7 @@ The legacy `/AUTOUPDATE=1` flag is accepted and ignored.
 
 NSIS conventions: `0` success, `1` user/interactive cancel, `2` runtime
 failure (including `DraftHorse.exe` still running after the 10-second
-graceful-close poll on silent installs). Treat any non-zero exit as
+graceful-close poll AND a forced `taskkill /F` on silent installs). Treat any non-zero exit as
 failure.
 
 ### Detection rule (any RMM / inventory tooling)

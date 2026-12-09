@@ -37,6 +37,10 @@ type App struct {
 	// Read/written across goroutines — atomic for race safety.
 	intentionalQuit atomic.Bool
 
+	// shuttingDown is set at the top of shutdown() so onTrayExit can tell our
+	// own systray.Quit (trayEnd) from an external WM_CLOSE (ARRICKS-36).
+	shuttingDown atomic.Bool
+
 	// Pause state: session-only per D-15. sync.Mutex-guarded bool.
 	// NOT persisted — resets on every app start to prevent silent "forgot-I-paused" failures.
 	pauseMu sync.Mutex
@@ -338,6 +342,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.shuttingDown.Store(true)
 	// Stop automode goroutine before cancelling shutdownCtx so any in-flight
 	// draftOne call has a chance to observe context cancellation cleanly.
 	if a.automode != nil {
@@ -407,8 +412,16 @@ func (a *App) isVisible() bool {
 // and asks Wails to terminate. Called by the tray Quit menu.
 func (a *App) requestQuit() {
 	a.intentionalQuit.Store(true)
-	wruntime.Quit(a.ctx)
+	wailsQuit(a.ctx)
 }
+
+// wailsQuit and exitProcess are seams for tests (ARRICKS-36): the real
+// wruntime.Quit panics without a live Wails context, and os.Exit ends the
+// test binary.
+var (
+	wailsQuit   = wruntime.Quit
+	exitProcess = os.Exit
+)
 
 // GetQueue returns the live watcher snapshot. Returns nil if watcher is not yet started.
 // Replaces the Plan 02 stub with the real watcher-backed query.

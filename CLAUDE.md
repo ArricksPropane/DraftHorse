@@ -49,6 +49,13 @@ values raw — so the escape pass touches only the attribute-bound fields
 (launch/arguments/icon); escaping Title or Body double-escapes into a literal
 `&amp;` on screen.
 
+Installer close (ARRICKS-36): `taskkill` without `/F` WM_CLOSEs the tray's
+hidden window too, so systray's onExit (`onTrayExit`, `src/app/tray.go`) must
+turn an external tray close into a real quit; an empty onExit leaves an
+iconless process the installer cannot close. `EnsureAppNotRunning` falls back
+to `taskkill /F` after its 10s graceful poll, because every build through
+arricks.9 has that bug. Do not drop the fallback.
+
 Two Gmail accounts (V4 Phase 2, docs/V4-PLAN.md): both stay signed in; ONE is
 active and every scan drafts to it. The chooser is radio rows in the tray and
 a switcher in the window — never a prompt in the scan flow (Dave's explicit
