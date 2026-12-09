@@ -46,7 +46,9 @@ import (
 // updateSignerThumbprint is the SHA-1 thumbprint (hex, as Windows shows it)
 // of the Arrick's Propane code-signing certificate. EMPTY DISABLES the
 // Install-update button entirely — the app falls back to the old "open the
-// release page" behaviour. Fill this from the public DraftHorse-signing.cer
+// release page" behaviour. Filled 2026-12-09 from the cert Dave created with
+// new-signing-cert.sh (CN=Arrick's Propane). Derived from the
+// public DraftHorse-signing.cer
 // — it is public information, not a secret:
 //
 //	Windows: (Get-PfxCertificate .\DraftHorse-signing.cer).Thumbprint
@@ -58,7 +60,7 @@ import (
 // survive normalizeThumbprint, silently corrupting the pin. If the certificate is ever rotated, ship one
 // release signed with the OLD key whose pin is the NEW thumbprint, or the
 // fleet will refuse every later release (fail closed, by design).
-const updateSignerThumbprint = ""
+const updateSignerThumbprint = "DE30C19262BDC5B3A192AC774507035A1434AB64"
 
 const (
 	// installerAssetName and sumsAssetName are the release asset names

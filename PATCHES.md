@@ -274,8 +274,11 @@ was unattended, ran as SYSTEM, and trusted a same-origin manifest. This is
 click-only, unprivileged until a person approves UAC, persistent nowhere,
 and trusts only a signature whose key never touches GitHub.
 
-**Not done here / needs Dave:** the pin ships empty (button disabled) until
-the public cert's thumbprint is filled in; no published release so far is
+**Not done here / needs Dave:** the pin shipped empty (button disabled) until
+the public cert's thumbprint was filled in — done 2026-12-09
+(`DE30C192…AB64`, first cert from `new-signing-cert.sh`); it takes effect
+only in builds that contain it, so the button first works on the release
+AFTER the one carrying the pin. No published release so far is
 signed, so `sign-release.ps1` must run on a release before it is installable;
 releases must be marked full releases (not pre-release) to be offered.
 Known residual risk: someone controlling the repo could re-upload an OLDER
