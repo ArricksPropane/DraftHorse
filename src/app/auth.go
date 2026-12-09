@@ -156,6 +156,18 @@ type AuthManager struct {
 	// this manager, so a startup hydrate, a slot switch and a sign-in can
 	// all ask for the identity without stacking goroutines.
 	hydrating atomic.Bool
+
+	// hydrateKick wakes a sleeping hydrate loop early (window shown), so a
+	// user looking at a nameless account does not wait out the backoff.
+	// Created on first use; see hydrateKickCh.
+	hydrateKickOnce sync.Once
+	hydrateKick     chan struct{}
+}
+
+// hydrateKickCh returns the manager's 1-slot wake channel.
+func (am *AuthManager) hydrateKickCh() chan struct{} {
+	am.hydrateKickOnce.Do(func() { am.hydrateKick = make(chan struct{}, 1) })
+	return am.hydrateKick
 }
 
 // keyringUserName returns the slot's credential username, defaulting to the
@@ -1012,12 +1024,36 @@ func (a *App) SetActiveAccount(slot int) error {
 	return nil
 }
 
-// hydrateRetryDelays is the wait before each hydrateAccount attempt: one
-// immediately, then backing off for a network that is not up yet (logon,
-// sleep/resume, a stale resolver). After the last attempt it gives up until
-// the next startup, slot switch or sign-in asks again. A var so tests can
-// shorten it.
-var hydrateRetryDelays = []time.Duration{0, 10 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+// hydrateRetryDelays is the wait before each of the first hydrateAccount
+// attempts: one immediately, then backing off for a network that is not up
+// yet (logon, sleep/resume, a stale resolver). After the list runs out the
+// loop keeps going every hydrateRetryEvery until it succeeds, the slot signs
+// out, or the app quits. ARRICKS-35 first stopped after ~13 minutes, which
+// is shorter than the Windows DNS negative-cache TTL (15 minutes by
+// default) that the fleet's "no such host" problem runs into, so a bad
+// logon could still leave the accounts nameless until a relaunch
+// (ARRICKS-37). Vars so tests can shorten them.
+var (
+	hydrateRetryDelays = []time.Duration{0, 10 * time.Second, 30 * time.Second, 2 * time.Minute}
+	hydrateRetryEvery  = 5 * time.Minute
+)
+
+// hydrateDelay is the wait before attempt n (0-based).
+func hydrateDelay(n int) time.Duration {
+	if n < len(hydrateRetryDelays) {
+		return hydrateRetryDelays[n]
+	}
+	return hydrateRetryEvery
+}
+
+// hydrateAllAccounts asks every slot for its identity. Each call is a no-op
+// for a slot that is signed out, already named, or already retrying, so it
+// is cheap to call whenever the user looks at the app (window shown).
+func (a *App) hydrateAllAccounts() {
+	for _, am := range a.accounts {
+		a.hydrateAccount(am)
+	}
+}
 
 // hydrateAccount fetches userinfo for a manager that has tokens but no
 // email yet — the inactive slot after startup, a slot just activated, or a
@@ -1036,8 +1072,14 @@ func (a *App) hydrateAccount(am *AuthManager) {
 		return
 	}
 	if !am.hydrating.CompareAndSwap(false, true) {
+		// A loop is already running: cut its current wait short.
+		select {
+		case am.hydrateKickCh() <- struct{}{}:
+		default:
+		}
 		return
 	}
+	kick := am.hydrateKickCh()
 	ctx := a.shutdownCtx
 	if ctx == nil {
 		ctx = a.ctx
@@ -1047,12 +1089,16 @@ func (a *App) hydrateAccount(am *AuthManager) {
 	}
 	go func() {
 		defer am.hydrating.Store(false)
-		for attempt, delay := range hydrateRetryDelays {
-			if delay > 0 {
+		for attempt := 0; ; attempt++ {
+			if delay := hydrateDelay(attempt); delay > 0 {
+				timer := time.NewTimer(delay)
 				select {
 				case <-ctx.Done():
+					timer.Stop()
 					return
-				case <-time.After(delay):
+				case <-timer.C:
+				case <-kick:
+					timer.Stop()
 				}
 			}
 			am.refresh.Lock()

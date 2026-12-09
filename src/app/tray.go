@@ -391,6 +391,9 @@ func (a *App) showWindow() {
 	wruntime.WindowShow(a.ctx)
 	wruntime.WindowUnminimise(a.ctx)
 	a.setVisible(true)
+	// ARRICKS-37: opening the window is when a missing account name
+	// matters, so ask again now instead of waiting for the next retry.
+	a.hydrateAllAccounts()
 	// Note: no WindowSetAlwaysOnTop — removed per REVIEWS LOW to avoid visual jarring.
 	// WindowShow + WindowUnminimise is sufficient for raise-to-front on Windows.
 }

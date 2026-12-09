@@ -263,9 +263,10 @@ func TestHydrateRefreshesAnExpiredInactiveSlotToken(t *testing.T) {
 // A failed fetch (network not up yet at logon) is retried instead of
 // leaving the identity blank until the next launch.
 func TestHydrateRetriesAfterATransientFailure(t *testing.T) {
-	old := hydrateRetryDelays
-	hydrateRetryDelays = []time.Duration{0, 10 * time.Millisecond, 10 * time.Millisecond}
-	t.Cleanup(func() { hydrateRetryDelays = old })
+	oldDelays, oldEvery := hydrateRetryDelays, hydrateRetryEvery
+	hydrateRetryDelays = []time.Duration{0, 10 * time.Millisecond}
+	hydrateRetryEvery = 10 * time.Millisecond
+	t.Cleanup(func() { hydrateRetryDelays, hydrateRetryEvery = oldDelays, oldEvery })
 
 	var calls atomic.Int32
 	userinfoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -344,4 +345,64 @@ func waitForEmail(t *testing.T, am *AuthManager, want string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("slot never learned its email: %+v", am.Status())
+}
+
+// ARRICKS-37: the loop must not give up after the fixed delays. The fleet's
+// DNS negative cache can outlast them, and giving up left the accounts
+// nameless until a relaunch.
+func TestHydrateKeepsRetryingPastTheFixedDelays(t *testing.T) {
+	oldDelays, oldEvery := hydrateRetryDelays, hydrateRetryEvery
+	hydrateRetryDelays = []time.Duration{0}
+	hydrateRetryEvery = 5 * time.Millisecond
+	t.Cleanup(func() { hydrateRetryDelays, hydrateRetryEvery = oldDelays, oldEvery })
+
+	var calls atomic.Int32
+	userinfoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 6 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"email":"two@x.com"}`))
+	}))
+	defer userinfoSrv.Close()
+	userinfoEndpointOverride = userinfoSrv.URL
+	t.Cleanup(func() { userinfoEndpointOverride = "" })
+
+	a, _, _ := newTwoAccountApp()
+	a.accounts[1].tokens = &OAuthTokens{AccessToken: "tok-1", Expiry: time.Now().Add(time.Hour)}
+
+	a.hydrateAccount(a.accounts[1])
+	waitForEmail(t, a.accounts[1], "two@x.com")
+}
+
+// Showing the window wakes a loop that is sleeping out a long backoff.
+func TestHydrateAllAccountsWakesASleepingRetry(t *testing.T) {
+	oldDelays, oldEvery := hydrateRetryDelays, hydrateRetryEvery
+	hydrateRetryDelays = []time.Duration{0}
+	hydrateRetryEvery = time.Hour
+	t.Cleanup(func() { hydrateRetryDelays, hydrateRetryEvery = oldDelays, oldEvery })
+
+	var calls atomic.Int32
+	userinfoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"email":"two@x.com"}`))
+	}))
+	defer userinfoSrv.Close()
+	userinfoEndpointOverride = userinfoSrv.URL
+	t.Cleanup(func() { userinfoEndpointOverride = "" })
+
+	a, _, _ := newTwoAccountApp()
+	a.accounts[1].tokens = &OAuthTokens{AccessToken: "tok-1", Expiry: time.Now().Add(time.Hour)}
+
+	a.hydrateAccount(a.accounts[1])
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// First attempt failed; the loop now sleeps an hour unless woken.
+	a.hydrateAllAccounts()
+	waitForEmail(t, a.accounts[1], "two@x.com")
 }
