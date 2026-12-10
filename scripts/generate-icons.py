@@ -2,16 +2,22 @@
 r"""ARRICKS-16 — generate every app icon from the canonical brand art.
 
 Source of truth: assets/branding/DraftHorse-source.png — Dave's draft-horse
-silhouette (ARRICKS-37, 2026-12-09), a 256px dark-green horse on a transparent
-background. Outputs:
+silhouette, dark green on a transparent background. ARRICKS-38 shipped a 256px
+version; ARRICKS-39 (2026-12-10) replaced it with a 1588px original because
+the upscaled art looked soft, worst of all in toasts. Outputs:
 
   assets/branding/DraftHorse-1024.png
                                    the source cleaned (background-removal
-                                   haze dropped, edge fringe recolored to the
-                                   brand green) and upscaled 4x with the alpha
-                                   edge re-sharpened, so a solid silhouette
-                                   stays crisp. Everything below derives from
-                                   this file.
+                                   haze dropped, edge pixels painted the brand
+                                   green) and fitted to 1024. A source smaller
+                                   than that is upscaled with the alpha edge
+                                   re-sharpened; a larger one is downscaled.
+                                   Everything below derives from this file.
+  src/app/build/windows/toast.png  256px PNG for toast visuals. The installer
+                                   ships it as $INSTDIR\DraftHorse.png and
+                                   toastIconPath prefers it: toasts render an
+                                   .ico blurry, and PNG is the format the toast
+                                   schema documents.
   src/app/frontend/src/assets/images/drafthorse-logo.png
                                    256px sign-in screen logo (ARRICKS-15)
 
@@ -20,8 +26,8 @@ background. Outputs:
                                    Start Menu shortcut, the DraftHorse.mailto
                                    DefaultIcon, and ARP all render. The
                                    installer also ships a copy as
-                                   $INSTDIR\DraftHorse.ico for toast visuals
-                                   (toast_windows.go toastIconPath).
+                                   $INSTDIR\DraftHorse.ico, the toast image
+                                   fallback when DraftHorse.png is missing.
   src/app/build/appicon.png        512px PNG (wails' generic app icon input)
   src/app/assets/tray/*.ico        the four D-16 tray states, drawn from the
                                    horse SILHOUETTE (no white plate — tray
@@ -61,21 +67,22 @@ TRAY_SIZES = [16, 32, 48]
 
 
 def build_canonical() -> None:
-    """Clean and 4x-upscale the source silhouette into DraftHorse-1024.png.
+    """Clean the source silhouette and fit it to DraftHorse-1024.png.
 
-    The source's alpha carries a faint haze from background removal (alpha
-    1..15 well away from the horse) and a gray fringe on edge pixels. Drop
-    the haze, paint every kept pixel the brand green, upscale the alpha with
-    LANCZOS, then stretch it so the edge is ~1px of antialiasing instead of a
-    4px blur. The result is square-padded to 1024.
+    Background-removal tools leave a faint haze (alpha 1..15) and a gray
+    fringe on edge pixels: drop the haze and paint every kept pixel the brand
+    green. A small source is upscaled and its alpha stretched so the edge
+    stays ~1px of antialiasing instead of a blur; a large one is downscaled.
     """
     src = Image.open(SOURCE).convert("RGBA")
     alpha = src.getchannel("A").point(lambda a: 0 if a < 16 else a)
-    big = alpha.resize((src.width * 4, src.height * 4), Image.LANCZOS)
-    big = big.point(lambda a: max(0, min(255, (a - 96) * 255 // 64)))
-    big = big.crop(big.getbbox())
-    art = Image.new("RGBA", big.size, BRAND_GREEN)
-    art.putalpha(big)
+    alpha = alpha.crop(alpha.getbbox())
+    if max(alpha.size) < 1024:
+        alpha = alpha.resize((alpha.width * 4, alpha.height * 4), Image.LANCZOS)
+        alpha = alpha.point(lambda a: max(0, min(255, (a - 96) * 255 // 64)))
+        alpha = alpha.crop(alpha.getbbox())
+    art = Image.new("RGBA", alpha.size, BRAND_GREEN)
+    art.putalpha(alpha)
     fit_square(art, 1024, pad_ratio=0.0).save(SRC)
 
 
@@ -167,6 +174,7 @@ def main() -> None:
     fit_square(art, 512, pad_ratio=0.03).save(ROOT / "src/app/build/appicon.png")
     fit_square(art, 256, pad_ratio=0.03).save(
         ROOT / "src/app/frontend/src/assets/images/drafthorse-logo.png")
+    fit_square(art, 256, pad_ratio=0.03).save(ROOT / "src/app/build/windows/toast.png")
 
     # Tray states: bare silhouette, tinted, badged.
     mask = horse_silhouette(src)
@@ -187,7 +195,7 @@ def main() -> None:
         save_ico(ROOT / f"src/app/assets/tray/{name}.ico", frames)
 
     print("generated: DraftHorse-1024.png, build/windows/icon.ico, build/appicon.png, "
-          "drafthorse-logo.png, 4 tray icons")
+          "drafthorse-logo.png, toast.png, 4 tray icons")
 
 
 if __name__ == "__main__":

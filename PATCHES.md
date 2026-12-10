@@ -399,3 +399,26 @@ ARRICKS-17 icon-cache refresh.
 **Unverified:** no `makensis` here; installer-smoke CI is the compile check
 for the `MUI_ICON` lines. The tray SVGs in `assets/tray/sources/` are the
 pre-ARRICKS-16 envelopes and are not the source of anything; the script is.
+
+## ARRICKS-39 — sharp icon art and a PNG toast image (2026-12-10)
+
+Dave reported the ARRICKS-38 icon looked fuzzy, worst of all in the draft
+toasts, and supplied the original art at 1588px.
+
+- `assets/branding/DraftHorse-source.png` is now the 1588px original.
+  `build_canonical` downscales a source this big straight to 1024. The
+  ARRICKS-38 upscale-and-sharpen path only runs for a source under 1024px.
+  Every derived icon was regenerated.
+- Toasts showed `DraftHorse.ico`. Toast images are documented as PNG, JPG
+  or GIF, and Windows rendered the multi-res .ico soft. The generator now
+  writes `src/app/build/windows/toast.png` (256px), the installer ships it
+  as `$INSTDIR\DraftHorse.png` (deleted on reinstall and uninstall), and
+  `toastIconPath` returns the PNG when it exists. Otherwise it falls back to
+  the .ico, so a machine whose install predates the PNG still gets an image.
+  The same path feeds the AUMID `IconUri` (toast header icon).
+- Pester test 2 asserts the PNG is deposited. `toast_icon_windows_test.go`
+  covers the PNG-first lookup and the fallback.
+
+**Unverified:** whether the PNG actually looks crisp in a real toast. The
+fix is the documented format at 2x+ the largest size a toast logo
+displays, but only a deployed machine can confirm it.
