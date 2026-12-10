@@ -399,3 +399,40 @@ ARRICKS-17 icon-cache refresh.
 **Unverified:** no `makensis` here; installer-smoke CI is the compile check
 for the `MUI_ICON` lines. The tray SVGs in `assets/tray/sources/` are the
 pre-ARRICKS-16 envelopes and are not the source of anything; the script is.
+
+## ARRICKS-41 — tray Quit only works "sometimes" (2026-12-10)
+
+Dave: right-clicking the tray icon and choosing Quit still does not
+consistently close the app.
+
+Cause: fyne.io/systray delivers every menu click with a non-blocking send
+on an unbuffered channel (`systrayMenuItemSelected`:
+`select { case item.ClickedCh <- x: default: }`). A click is dropped
+silently unless a goroutine is parked on that channel at that instant. All
+of our menu items, Quit included, were served by one loop that also runs
+the refresh branch, and that branch calls `AuthManager.Status()`, which
+waits on `am.refresh`. That mutex is held for the length of a token
+refresh, a userinfo fetch (with ARRICKS-35 retries), a draft's token check,
+or a whole browser sign-in. A Quit click during any of those disappeared:
+nothing logged, process still running. Any slow network (the "no such host"
+machines) widened the window. The other menu items lost clicks the same way.
+
+Fix (`src/app/tray.go`):
+
+- Quit has its own goroutine parked on nothing but `mQuit.ClickedCh`, so it
+  always has a receiver.
+- Every other item goes through `latchClicks`, a forwarder that is always
+  parked and latches the click into a 1-slot buffer the loop drains when it
+  is free. A click during a busy stretch is delayed, never lost.
+- Tray Quit now shares the ARRICKS-36 backstop (`quitWithBackstop`): if the
+  Wails quit has not ended the process after 5s, `os.Exit(0)`. The queue is
+  on disk, so a forced exit loses nothing.
+
+**arricks.8 → .11 upgrade:** builds before ARRICKS-36 (through .9) never
+exit on the installer's graceful WM_CLOSE, so upgrading from them always
+falls through to the installer's `taskkill /F` after 10s. That fallback is
+in .10 and later installers. This change does not alter the installer.
+
+**Unverified:** Linux-only session. `GOOS=windows go vet` and
+`go test -c` pass; the new tests ran only as a Linux extract
+(`latchClicks` under `-race -count=200`). Windows CI is the real check.

@@ -56,6 +56,13 @@ iconless process the installer cannot close. `EnsureAppNotRunning` falls back
 to `taskkill /F` after its 10s graceful poll, because every build through
 arricks.9 has that bug. Do not drop the fallback.
 
+Tray clicks (ARRICKS-41): fyne.io/systray drops a click unless a goroutine
+is parked on that item's ClickedCh at that moment (non-blocking send,
+unbuffered channel). Quit has its own goroutine, and every other item goes
+through `latchClicks`. Never serve a menu item straight from the busy menu
+loop again: its refresh branch blocks on `AuthManager.Status()`. Tray Quit
+also force-exits after 5s (`quitWithBackstop`).
+
 Two Gmail accounts (V4 Phase 2, docs/V4-PLAN.md): both stay signed in; ONE is
 active and every scan drafts to it. The chooser is radio rows in the tray and
 a switcher in the window — never a prompt in the scan flow (Dave's explicit
