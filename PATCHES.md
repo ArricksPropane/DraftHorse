@@ -428,10 +428,16 @@ Fix (`src/app/tray.go`):
   Wails quit has not ended the process after 5s, `os.Exit(0)`. The queue is
   on disk, so a forced exit loses nothing.
 
-**arricks.8 → .11 upgrade:** builds before ARRICKS-36 (through .9) never
-exit on the installer's graceful WM_CLOSE, so upgrading from them always
-falls through to the installer's `taskkill /F` after 10s. That fallback is
-in .10 and later installers. This change does not alter the installer.
+**Installer wait (arricks.8 → .11 upgrade):** builds before ARRICKS-36
+(through .9) never exit on the installer's graceful WM_CLOSE, so upgrading
+from them always ends in the `taskkill /F` fallback. Dave clicked OK on the
+"DraftHorse is currently running" box, saw nothing for a long while, and
+ended the app in Task Manager himself. The poll was 20 rounds labelled
+"10s", but each round also spawns `tasklist`, so the real wait was more
+like 20-30s on a progress page that looked frozen. `EnsureAppNotRunning`
+(both copies) now polls 12 rounds, which still covers a healthy build's
+exit (2s drain + 5s backstop). The box and the status line say it can take
+up to 15 seconds.
 
 **Unverified:** Linux-only session. `GOOS=windows go vet` and
 `go test -c` pass; the new tests ran only as a Linux extract

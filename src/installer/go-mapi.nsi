@@ -513,9 +513,18 @@ FunctionEnd
 ; WITHOUT /F for graceful shutdown — WM_CLOSE maps to the same
 ; intentionalQuit path in src/app/main.go that the tray "Quit" menu item
 ; triggers (and, since ARRICKS-36, an external close of the tray window).
-; Polls every 500ms up to 20 iterations (10s budget) for the process to
-; exit; on timeout it force-terminates (taskkill /F) and polls 5s more,
-; aborting only if even that fails.
+; Polls up to 12 iterations for the process to exit; on timeout it
+; force-terminates (taskkill /F) and polls 5s more, aborting only if even
+; that fails.
+;
+; ARRICKS-41: the poll was 20 iterations, labelled "10s", but each one also
+; spawns tasklist (often most of a second), so the real wait was closer to
+; 20-30s with a frozen-looking progress page. On an arricks.8 -> .11 upgrade
+; (pre-ARRICKS-36 builds never exit on WM_CLOSE) Dave clicked OK, saw
+; nothing for a long while, and killed the app in Task Manager himself.
+; 12 iterations still covers a healthy build's graceful exit (bounded 2s
+; drain + 5s quitWithBackstop), and the status line now says what the
+; installer is waiting for.
 ;
 ; Image-name match only (no WMIC path-narrowing) — DraftHorse.exe is unique
 ; enough in practice that a duplicate unrelated process is an acceptable
@@ -548,7 +557,7 @@ EANR_Found:
   IfSilent EANR_SilentRetry EANR_AskUser
 
 EANR_AskUser:
-  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "DraftHorse is currently running. Click OK to close it and continue, or Cancel to abort the installer." IDOK EANR_SilentRetry IDCANCEL EANR_Cancel
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "DraftHorse is currently running. Click OK to close it and continue (this can take up to 15 seconds), or Cancel to abort the installer." IDOK EANR_SilentRetry IDCANCEL EANR_Cancel
 
 EANR_Cancel:
   DetailPrint "User cancelled — aborting installer"
@@ -557,6 +566,7 @@ EANR_Cancel:
   Abort "Installer aborted by user (DraftHorse was running)."
 
 EANR_SilentRetry:
+  DetailPrint "Closing DraftHorse (this can take up to 15 seconds)..."
   ; Send WM_CLOSE to every DraftHorse.exe instance (no /F — honours
   ; intentionalQuit path). /IM matches by image name; /T includes children.
   nsExec::ExecToStack 'taskkill /IM DraftHorse.exe'
@@ -564,7 +574,7 @@ EANR_SilentRetry:
   Pop $1
   DetailPrint "taskkill /IM DraftHorse.exe rc=$0"
 
-  ; Poll loop — 20 iterations * 500ms = 10s budget
+  ; Poll loop — 12 iterations of 500ms + a tasklist spawn (ARRICKS-41)
   StrCpy $0 0
 EANR_PollLoop:
   Sleep 500
@@ -577,7 +587,7 @@ EANR_PollLoop:
   Pop $1
   StrCmp $1 "0" EANR_Exited
   IntOp $0 $0 + 1
-  IntCmp $0 20 EANR_Timeout
+  IntCmp $0 12 EANR_Timeout
   Goto EANR_PollLoop
 
 EANR_Timeout:
@@ -586,7 +596,7 @@ EANR_Timeout:
   ; tray icon goes away but the hidden window keeps the process alive, so
   ; upgrading any of them always lands here. Force-terminate rather than
   ; abort; the queue lives on disk and a scan is never lost by this.
-  DetailPrint "DraftHorse.exe did not exit within 10s — forcing (taskkill /F)"
+  DetailPrint "DraftHorse did not close on request — ending it (taskkill /F)"
   nsExec::ExecToStack 'taskkill /F /IM DraftHorse.exe'
   Pop $1
   Pop $1
@@ -1329,7 +1339,7 @@ unEANR_Found:
   IfSilent unEANR_SilentRetry unEANR_AskUser
 
 unEANR_AskUser:
-  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "DraftHorse is currently running. Click OK to close it and continue, or Cancel to abort the uninstaller." IDOK unEANR_SilentRetry IDCANCEL unEANR_Cancel
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "DraftHorse is currently running. Click OK to close it and continue (this can take up to 15 seconds), or Cancel to abort the uninstaller." IDOK unEANR_SilentRetry IDCANCEL unEANR_Cancel
 
 unEANR_Cancel:
   DetailPrint "User cancelled — aborting uninstaller"
@@ -1338,6 +1348,7 @@ unEANR_Cancel:
   Abort "Uninstaller aborted by user (DraftHorse was running)."
 
 unEANR_SilentRetry:
+  DetailPrint "Closing DraftHorse (this can take up to 15 seconds)..."
   nsExec::ExecToStack 'taskkill /IM DraftHorse.exe'
   Pop $0
   Pop $1
@@ -1355,7 +1366,7 @@ unEANR_PollLoop:
   Pop $1
   StrCmp $1 "0" unEANR_Exited
   IntOp $0 $0 + 1
-  IntCmp $0 20 unEANR_Timeout
+  IntCmp $0 12 unEANR_Timeout
   Goto unEANR_PollLoop
 
 unEANR_Timeout:
@@ -1364,7 +1375,7 @@ unEANR_Timeout:
   ; tray icon goes away but the hidden window keeps the process alive, so
   ; upgrading any of them always lands here. Force-terminate rather than
   ; abort; the queue lives on disk and a scan is never lost by this.
-  DetailPrint "DraftHorse.exe did not exit within 10s — forcing (taskkill /F)"
+  DetailPrint "DraftHorse did not close on request — ending it (taskkill /F)"
   nsExec::ExecToStack 'taskkill /F /IM DraftHorse.exe'
   Pop $1
   Pop $1
