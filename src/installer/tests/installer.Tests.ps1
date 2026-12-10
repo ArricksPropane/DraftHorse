@@ -112,10 +112,12 @@ Describe "DraftHorse installer round-trip" {
         }
 
         # D-21 item 2 (+ ARRICKS-16: the toast icon toastIconPath expects)
-        It "2. DraftHorse.exe, DraftHorse.dll and DraftHorse.ico are deposited in InstallDir" {
+        It "2. DraftHorse.exe, DraftHorse.dll, DraftHorse.ico and DraftHorse.png are deposited in InstallDir" {
             Test-Path (Join-Path $script:InstallDir 'DraftHorse.exe') | Should -BeTrue
             Test-Path (Join-Path $script:InstallDir 'DraftHorse.dll') | Should -BeTrue
             Test-Path (Join-Path $script:InstallDir 'DraftHorse.ico') | Should -BeTrue
+            # ARRICKS-39: the crisp toast image toastIconPath prefers
+            Test-Path (Join-Path $script:InstallDir 'DraftHorse.png') | Should -BeTrue
         }
 
         # D-21 item 3 — tightened by ARRICKS-10. The old assertion matched only

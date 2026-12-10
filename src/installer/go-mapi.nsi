@@ -227,6 +227,7 @@ V4ResolverOk:
   Delete "$INSTDIR\DraftHorse.exe"
   Delete "$INSTDIR\DraftHorse.dll"
   Delete "$INSTDIR\DraftHorse.ico"
+  Delete "$INSTDIR\DraftHorse.png"
   SetOverwrite try
   File "${__FILEDIR__}\..\app\build\bin\DraftHorse.exe"
   File "${__FILEDIR__}\..\interceptor\build-x64\bin\DraftHorse.dll"
@@ -236,6 +237,9 @@ V4ResolverOk:
   ; Wails embeds into the exe (src/app/build/windows/icon.ico), deposited
   ; under the name the Go code expects (toastIconPath: DraftHorse.ico).
   File "/oname=DraftHorse.ico" "${__FILEDIR__}\..\app\build\windows\icon.ico"
+  ; ARRICKS-39 — 256px PNG for toast visuals. Toasts rendered the .ico
+  ; blurry; toastIconPath prefers this file and falls back to the .ico.
+  File "/oname=DraftHorse.png" "${__FILEDIR__}\..\app\build\windows\toast.png"
   SetOverwrite on
 
   ; x86 DLL — same T4 treatment in $PROGRAMFILES32 view.
@@ -1069,6 +1073,7 @@ Section "Uninstall"
   Delete "$INSTDIR\DraftHorse.exe"
   Delete "$INSTDIR\DraftHorse.dll"
   Delete "$INSTDIR\DraftHorse.ico"
+  Delete "$INSTDIR\DraftHorse.png"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\install.log"
 

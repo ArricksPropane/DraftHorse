@@ -54,10 +54,19 @@ func initToasts(a *App) error {
 }
 
 // toastIconPath returns the absolute path to the app icon used in toast visuals.
-// jackmordaunt/go-toast requires an absolute path; the icon must be an .ico or .png.
-// We ship DraftHorse.ico alongside the exe in both dev and prod layouts.
+// jackmordaunt/go-toast requires an absolute path.
+//
+// ARRICKS-39: prefer DraftHorse.png (256px). Toasts rendered the multi-res
+// DraftHorse.ico visibly blurry, and PNG is the format the toast schema
+// documents. The .ico stays as a fallback for an install laid down before the
+// PNG shipped (or a dev layout without it).
 func toastIconPath(exePath string) string {
-	return filepath.Join(filepath.Dir(exePath), "DraftHorse.ico")
+	dir := filepath.Dir(exePath)
+	png := filepath.Join(dir, "DraftHorse.png")
+	if _, err := os.Stat(png); err == nil {
+		return png
+	}
+	return filepath.Join(dir, "DraftHorse.ico")
 }
 
 // cachedExePath is populated by initToasts; avoids repeated os.Executable calls.
