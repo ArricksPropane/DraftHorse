@@ -134,12 +134,45 @@ func (a *App) onTrayExit() {
 	logInfo("tray window closed externally (installer or taskkill); quitting")
 	// Off the tray goroutine: wruntime.Quit must not run inside systray's
 	// window procedure, which is where this callback fires.
+	go a.quitWithBackstop("external tray close")
+}
+
+// quitWithBackstop asks Wails to quit and, if the process is still alive
+// after trayExitForceAfter, terminates it. Shared by the tray Quit menu and
+// an external tray close (ARRICKS-39): a click on Quit is a promise to the
+// person that DraftHorse goes away, so nothing in the shutdown path (a stuck
+// drain, a WebView2 teardown that never returns) may keep it alive. The
+// queue lives on disk, so a forced exit never loses a scan.
+func (a *App) quitWithBackstop(reason string) {
+	a.requestQuit()
+	time.Sleep(trayExitForceAfter)
+	logError("quit (%s) did not finish in %s; forcing exit", reason, trayExitForceAfter)
+	exitProcess(0)
+}
+
+// latchClicks puts an always-ready receiver on a systray ClickedCh.
+//
+// ARRICKS-39: fyne.io/systray delivers a click with a NON-blocking send on an
+// UNBUFFERED channel (systrayMenuItemSelected: select { case ch <- x: default: }).
+// A click is silently dropped unless some goroutine is parked on that channel
+// at that instant. The menu loop below is often busy elsewhere: its refresh
+// branch calls AuthManager.Status(), which waits on am.refresh — held for
+// the length of a token refresh, a userinfo fetch, or a whole browser sign-in.
+// Every click during that window (Quit included) vanished, which is why the
+// tray menu worked "sometimes". The forwarder goroutine here is always
+// parked; it latches the click into a 1-slot buffer the loop drains when it
+// gets back to its select. Repeated clicks while busy collapse to one.
+func latchClicks(src <-chan struct{}) <-chan struct{} {
+	out := make(chan struct{}, 1)
 	go func() {
-		a.requestQuit()
-		time.Sleep(trayExitForceAfter)
-		logError("quit after external tray close did not finish in %s; forcing exit", trayExitForceAfter)
-		exitProcess(0)
+		for range src {
+			select {
+			case out <- struct{}{}:
+			default:
+			}
+		}
 	}()
+	return out
 }
 
 func (a *App) onTrayReady() {
@@ -224,12 +257,33 @@ func (a *App) onTrayReady() {
 
 	logInfo("tray ready: menu items registered (Show, Pause watching, open-drafts toggle, account rows, signature warning, update status + toggle + check-now, Quit)")
 
+	// ARRICKS-39: Quit gets its own goroutine, parked on nothing but this
+	// channel, so no amount of work in the menu loop can make a Quit click
+	// miss its receiver (see latchClicks). Plan 03 Bug B still applies:
+	// requestQuit sets intentionalQuit=true so beforeClose lets Wails
+	// terminate instead of routing back through hide-to-tray.
+	go func() {
+		<-mQuit.ClickedCh
+		logInfo("quit requested via tray menu")
+		a.quitWithBackstop("tray menu")
+	}()
+
+	showCh := latchClicks(mShow.ClickedCh)
+	pauseCh := latchClicks(mPause.ClickedCh)
+	openDraftCh := latchClicks(mOpenDraft.ClickedCh)
+	account0Ch := latchClicks(mAccount0.ClickedCh)
+	account1Ch := latchClicks(mAccount1.ClickedCh)
+	signatureScopeCh := latchClicks(mSignatureScope.ClickedCh)
+	toggleUpdatesCh := latchClicks(mToggleUpdates.ClickedCh)
+	checkNowCh := latchClicks(mCheckNow.ClickedCh)
+	downloadCh := latchClicks(mDownload.ClickedCh)
+
 	go func() {
 		for {
 			select {
-			case <-mShow.ClickedCh:
+			case <-showCh:
 				a.showWindow()
-			case <-mPause.ClickedCh:
+			case <-pauseCh:
 				// Toggle pause state. Both paths emit pause-changed → signalTrayRefresh
 				// → refresh loop updates tooltip. Label flip here is view-only (T-7).
 				if a.isPaused() {
@@ -239,7 +293,7 @@ func (a *App) onTrayReady() {
 					a.PauseWatching()
 					mPause.SetTitle("Resume watching")
 				}
-			case <-mOpenDraft.ClickedCh:
+			case <-openDraftCh:
 				// ARRICKS-08 toggle. Same shape as the update toggle below:
 				// persist through App settings, Checked() flip stays on this
 				// goroutine (Win32 HWND affinity).
@@ -253,22 +307,22 @@ func (a *App) onTrayReady() {
 				} else {
 					mOpenDraft.Uncheck()
 				}
-			case <-mAccount0.ClickedCh:
+			case <-account0Ch:
 				if err := a.SetActiveAccount(0); err != nil {
 					logError("tray: SetActiveAccount(0): %v", err)
 				}
-			case <-mAccount1.ClickedCh:
+			case <-account1Ch:
 				if err := a.SetActiveAccount(1); err != nil {
 					logError("tray: SetActiveAccount(1): %v", err)
 				}
-			case <-mSignatureScope.ClickedCh:
+			case <-signatureScopeCh:
 				// ARRICKS-29: open the main window, where sign-out lives.
 				// Deliberately NOT a one-click sign-out: revoking the token
 				// from a tray row would strand a user mid-drain with no
 				// warning, and the fix is only worth doing when they can
 				// immediately sign back in.
 				a.showWindow()
-			case <-mToggleUpdates.ClickedCh:
+			case <-toggleUpdatesCh:
 				// Flip the opt-out flag. setUpdateChecksEnabled writes through the
 				// App settings path (D-05 — no second persistence path) and signals
 				// tray refresh. The Checked() visual flip is view-only and must stay
@@ -283,23 +337,15 @@ func (a *App) onTrayReady() {
 				} else {
 					mToggleUpdates.Uncheck()
 				}
-			case <-mCheckNow.ClickedCh:
+			case <-checkNowCh:
 				// D-06 manual action. Runs on this tray goroutine but the fetch
 				// work itself is dispatched to a fresh goroutine so we never block
 				// the systray message pump on a network call.
 				go a.runTrayManualUpdateCheck(a.shutdownCtx)
-			case <-mDownload.ClickedCh:
+			case <-downloadCh:
 				// ARRICKS-33: install (click-only, UAC-elevated, pinned
 				// signature) when configured; else open the release page.
 				a.handleTrayUpdateAction()
-			case <-mQuit.ClickedCh:
-				// requestQuit sets intentionalQuit=true so beforeClose lets Wails
-				// terminate (instead of routing back through hide-to-tray). Plan 03
-				// Bug B fix: previously beforeClose unconditionally returned true,
-				// so wruntime.Quit was always cancelled and the menu did nothing.
-				logInfo("quit requested via tray menu")
-				a.requestQuit()
-				return
 			case <-a.trayRefreshCh:
 				// Signal from app goroutine — refresh icon + tooltip on this
 				// LockOSThread-ed goroutine (T-9-10: Win32 HWND affinity).
