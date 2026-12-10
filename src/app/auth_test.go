@@ -557,7 +557,11 @@ func TestMakeAuthenticatedGmailCall_DoubleFailClassifiesInvalidGrant(t *testing.
 // ---- Task 2 (Plan 04): SignOut + bootstrapAuth tests ----
 
 func TestSignOutEmitsAndClears(t *testing.T) {
+	// ARRICKS-40: sign-out must NOT revoke — revoking withdraws the grant
+	// on every machine signed in to the same mailbox.
+	var revokeCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		revokeCalls++
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
@@ -575,6 +579,9 @@ func TestSignOutEmitsAndClears(t *testing.T) {
 	}
 	if app.auth.tokens != nil {
 		t.Fatal("expected tokens cleared")
+	}
+	if revokeCalls != 0 {
+		t.Fatalf("sign-out called the revoke endpoint %d time(s); it must only forget local tokens", revokeCalls)
 	}
 	_, err := store.Get(keyringService, keyringUser)
 	if !errors.Is(err, keyring.ErrNotFound) {
@@ -924,5 +931,21 @@ func TestFetchUserInfoLocked_HappyPath(t *testing.T) {
 	}
 	if am.name != "Marc" {
 		t.Errorf("expected name populated, got %q", am.name)
+	}
+}
+
+func TestLogSafeOAuthDescription(t *testing.T) {
+	cases := map[string]string{
+		"":                                   "none",
+		"Token has been expired or revoked.": "Token has been expired or revoked.",
+		"a\r\nb":                             "ab",
+	}
+	for in, want := range cases {
+		if got := logSafeOAuthDescription(in); got != want {
+			t.Errorf("logSafeOAuthDescription(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := logSafeOAuthDescription(strings.Repeat("x", 500)); len(got) != 120 {
+		t.Errorf("long description not capped: len %d", len(got))
 	}
 }
