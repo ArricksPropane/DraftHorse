@@ -62,6 +62,10 @@ func main() {
 	}
 	defer releaseSingleInstance()
 
+	// ARRICKS-42: on "no such host" for a Google endpoint, ask the PC's DNS
+	// servers directly, log what each said, and connect anyway. See dnsfallback.go.
+	installDNSFallback()
+
 	// D-08: Fail fast if the WebView2 Evergreen runtime is missing. Running
 	// without it, the Wails window would either show blank or the process
 	// would crash inside Wails's WebView2 init. Show a native MessageBox

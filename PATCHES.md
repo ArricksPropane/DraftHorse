@@ -494,3 +494,44 @@ up to 15 seconds.
 **Unverified:** Linux-only session. `GOOS=windows go vet` and
 `go test -c` pass; the new tests ran only as a Linux extract
 (`latchClicks` under `-race -count=200`). Windows CI is the real check.
+
+## ARRICKS-42 — "no such host" keeps coming back; capture the evidence (2026-12-10)
+
+Dave: the test PC still fails drafts with
+`lookup oauth2.googleapis.com: no such host`; a manual `ipconfig /flushdns`
+fixes it every time, and it keeps recurring with Wi-Fi off (so the
+2026-12-09 Wi-Fi router finding no longer explains it).
+
+What we knew: ARRICKS-31's auto-flush has shipped since arricks.8, and it
+cannot fix a server that is still answering NXDOMAIN — the cache refills on
+the next lookup. A single cached negative answer lives at most 15 minutes
+(`MaxNegativeCacheTtl` default 900 s), so a failure that lasts longer means
+something keeps answering NXDOMAIN. Nobody could say which server, because
+the evidence is gone the moment someone flushes.
+
+Fix (`src/app/dnsfallback*.go`, hooked into `http.DefaultTransport` in
+`main.go`, so every Gmail/OAuth/userinfo call is covered):
+
+- On a "no such host" dial failure for `accounts.google.com` or
+  `*.googleapis.com` only, the app queries every DNS server of every
+  adapter that is up (IPv6 included, from `GetAdaptersAddresses`) directly
+  and in parallel, 2 s timeout, bypassing the Windows DNS Client cache.
+- It logs one line per host per minute, e.g.
+  `dns: no such host for oauth2.googleapis.com; direct answers: Ethernet 6 172.17.19.10 ok (4 addr), Ethernet 6 172.17.19.11 NXDOMAIN`.
+  That line is the root-cause evidence, captured at the moment of failure.
+- It flushes (ARRICKS-31), then connects to an address from the first
+  server that answered, IPv4 first. TLS still verifies the hostname, so a
+  wrong answer fails the handshake rather than leaking a token.
+- Only the PC's own configured servers are asked: no public resolvers, no
+  DNS-over-HTTPS, which would route around company DNS policy.
+
+`scripts/diagnostics/dns-snapshot.ps1` captures the same evidence plus the
+DNS Client cache (with TTL), public-resolver UDP/TCP interception checks,
+DNS Client Operational events and the app.log dns lines, for running by hand
+BEFORE flushing.
+
+**Unverified:** Linux-only session. `GOOS=windows go vet` and
+`go test -c` pass; the new tests ran as a Linux extract with `-race`, and
+`probeDNSServer` was exercised against a live resolver from Linux. The
+`GetAdaptersAddresses` walk and the PowerShell script have not run on
+Windows; Windows CI and the test PC are the real check.
