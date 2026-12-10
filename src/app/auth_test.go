@@ -646,6 +646,17 @@ func TestBootstrapAuthSignedInPath(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("bootstrapAuth did not complete within 2s")
 	}
+	// The ARRICKS-35 hydrate loop can still be reading userinfoEndpointOverride
+	// after done closes (no Wails ctx here, so the first fetch fails and the
+	// loop retries at once). Wait for it to exit before t.Cleanup resets the
+	// override, or -race reports the write (seen on PR 43's CI).
+	deadline := time.Now().Add(2 * time.Second)
+	for app.auth.hydrating.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if app.auth.hydrating.Load() {
+		t.Fatal("identity hydrate loop still running after 2s")
+	}
 	if !app.auth.Status().Authenticated {
 		t.Fatal("expected authenticated after bootstrap with valid keyring entry")
 	}
