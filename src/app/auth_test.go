@@ -633,6 +633,11 @@ func TestBootstrapAuthSignedInPath(t *testing.T) {
 
 	app := NewApp()
 	app.auth = NewAuthManagerWithStore(store)
+	// startup() normally sets ctx. Left nil, the first userinfo request fails
+	// to build ("nil Context"), and ARRICKS-35's hydrateAccount retry loop
+	// outlives the test, reading userinfoEndpointOverride while Cleanup
+	// resets it — a -race failure that appears whenever the timing lines up.
+	app.ctx = context.Background()
 	select {
 	case <-app.bootstrapAuth(): // deterministic wait — WR-02 fix
 		// ok
@@ -641,6 +646,9 @@ func TestBootstrapAuthSignedInPath(t *testing.T) {
 	}
 	if !app.auth.Status().Authenticated {
 		t.Fatal("expected authenticated after bootstrap with valid keyring entry")
+	}
+	if app.auth.hydrating.Load() {
+		t.Fatal("identity fetch should succeed first time; a retry loop would outlive the test")
 	}
 }
 
@@ -860,6 +868,11 @@ func TestBootstrapAuth_TransientErrorKeepsTokens(t *testing.T) {
 
 	app := NewApp()
 	app.auth = NewAuthManagerWithStore(store)
+	// startup() normally sets ctx. Left nil, the first userinfo request fails
+	// to build ("nil Context"), and ARRICKS-35's hydrateAccount retry loop
+	// outlives the test, reading userinfoEndpointOverride while Cleanup
+	// resets it — a -race failure that appears whenever the timing lines up.
+	app.ctx = context.Background()
 	select {
 	case <-app.bootstrapAuth(): // deterministic wait — WR-02 fix
 		// ok
