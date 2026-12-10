@@ -155,8 +155,36 @@ func (a *App) runTrayManualUpdateCheck(ctx context.Context) error {
 		// CheckForUpdatesNow already preserves the prior user-visible
 		// LatestVersion / UpdateAvailable.
 		logInfo("updates: manual check failed (silent per D-04): %v", err)
+		return err
 	}
-	return err
+	// The person clicked and asked; without this a successful check that
+	// finds nothing newer looks exactly like a click that did nothing.
+	// Only on a successful check: a failed fetch stays silent (D-04) rather
+	// than claiming "up to date" when we don't actually know. When an update
+	// IS available the tray row and update-available toast already say so.
+	if state := a.GetUpdateState(); !state.UpdateAvailable {
+		a.notifyUpToDate(state)
+	}
+	return nil
+}
+
+// notifyUpToDate dispatches the manual-check "you're up to date" feedback
+// through the test seam, defaulting to the Windows toast.
+func (a *App) notifyUpToDate(s UpdateState) {
+	if a.upToDateNotifier != nil {
+		a.upToDateNotifier(s)
+		return
+	}
+	emitUpToDateToast(a, s)
+}
+
+// upToDateToastBody renders the body of the manual-check "up to date"
+// toast, naming the running version when it is known.
+func upToDateToastBody(s UpdateState) string {
+	if s.CurrentVersion == "" {
+		return toastCopyUpToDateBodyNoVersion
+	}
+	return fmt.Sprintf(toastCopyUpToDateBodyFmt, s.CurrentVersion)
 }
 
 // setUpdateStateObserver installs a callback that fires whenever

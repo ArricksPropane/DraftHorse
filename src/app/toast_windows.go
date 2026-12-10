@@ -241,6 +241,25 @@ func emitSignatureScopeToast(_ *App) {
 	}
 }
 
+// emitUpToDateToast answers a manual "Check for updates now" that found
+// nothing newer. Only runTrayManualUpdateCheck calls it, so background and
+// startup checks stay quiet. Fires regardless of window state: the person
+// just clicked and is waiting for an answer. A stable tag means repeated
+// clicks replace the toast instead of stacking them in Action Center.
+func emitUpToDateToast(_ *App, s UpdateState) {
+	n := toast.Notification{
+		AppID:               activeAUMID(),
+		Title:               toastCopyUpToDateTitle,
+		Body:                upToDateToastBody(s),
+		Icon:                toastIconPath(mustExePath()),
+		ActivationType:      toast.Foreground,
+		ActivationArguments: "action=open",
+	}
+	if err := shimPushWithTagGroup(activeAUMID(), n, "update-check:up-to-date", toastGroup); err != nil {
+		logInfo("updates: up-to-date toast push failed: %v", err)
+	}
+}
+
 // clearToastForEmail removes the toast(s) associated with a processed email
 // from Action Center (NOTIF-05). Called after MarkProcessed / Delete.
 // Clears the arrival toast (tag = emailID) and the error toast (tag = emailID+":err").

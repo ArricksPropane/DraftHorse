@@ -33,6 +33,11 @@ const (
 	// at the scanner. Sign out, sign in — that is the whole fix.
 	toastCopySignatureScopeTitle = "DraftHorse: signature missing from drafts"
 	toastCopySignatureScopeBody  = "Sign out and back in once to restore your Gmail signature."
+
+	// Manual "Check for updates now" found nothing newer.
+	toastCopyUpToDateTitle         = "DraftHorse is up to date"
+	toastCopyUpToDateBodyFmt       = "You have the latest version (%s)."
+	toastCopyUpToDateBodyNoVersion = "You have the latest version."
 )
 
 // toastErrorCopy maps a Plan 03 errorCategory to user-facing error text.

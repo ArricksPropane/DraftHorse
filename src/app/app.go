@@ -114,6 +114,12 @@ type App struct {
 	// own dispatcher.
 	updateStateObserver func(UpdateState)
 
+	// upToDateNotifier tells the user a MANUAL update check found nothing
+	// newer (tray "Check for updates now" used to give no feedback at all).
+	// nil means the production toast (emitUpToDateToast); tests swap in a
+	// recorder. Background/startup checks never call it.
+	upToDateNotifier func(UpdateState)
+
 	// updateSchedulerStop cancels the long-lived 24h scheduler
 	// goroutine on shutdown. nil until the scheduler starts.
 	updateSchedulerStop context.CancelFunc
