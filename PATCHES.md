@@ -451,3 +451,46 @@ days (ours should be Internal, house rule 6); a password change revokes
 tokens carrying Gmail scopes; Workspace session-control policies.
 **Unverified:** cross-compiled and vetted for windows/amd64 here; the tests
 run on Windows CI only.
+
+## ARRICKS-41 — tray Quit only works "sometimes" (2026-12-10)
+
+Dave: right-clicking the tray icon and choosing Quit still does not
+consistently close the app.
+
+Cause: fyne.io/systray delivers every menu click with a non-blocking send
+on an unbuffered channel (`systrayMenuItemSelected`:
+`select { case item.ClickedCh <- x: default: }`). A click is dropped
+silently unless a goroutine is parked on that channel at that instant. All
+of our menu items, Quit included, were served by one loop that also runs
+the refresh branch, and that branch calls `AuthManager.Status()`, which
+waits on `am.refresh`. That mutex is held for the length of a token
+refresh, a userinfo fetch (with ARRICKS-35 retries), a draft's token check,
+or a whole browser sign-in. A Quit click during any of those disappeared:
+nothing logged, process still running. Any slow network (the "no such host"
+machines) widened the window. The other menu items lost clicks the same way.
+
+Fix (`src/app/tray.go`):
+
+- Quit has its own goroutine parked on nothing but `mQuit.ClickedCh`, so it
+  always has a receiver.
+- Every other item goes through `latchClicks`, a forwarder that is always
+  parked and latches the click into a 1-slot buffer the loop drains when it
+  is free. A click during a busy stretch is delayed, never lost.
+- Tray Quit now shares the ARRICKS-36 backstop (`quitWithBackstop`): if the
+  Wails quit has not ended the process after 5s, `os.Exit(0)`. The queue is
+  on disk, so a forced exit loses nothing.
+
+**Installer wait (arricks.8 → .11 upgrade):** builds before ARRICKS-36
+(through .9) never exit on the installer's graceful WM_CLOSE, so upgrading
+from them always ends in the `taskkill /F` fallback. Dave clicked OK on the
+"DraftHorse is currently running" box, saw nothing for a long while, and
+ended the app in Task Manager himself. The poll was 20 rounds labelled
+"10s", but each round also spawns `tasklist`, so the real wait was more
+like 20-30s on a progress page that looked frozen. `EnsureAppNotRunning`
+(both copies) now polls 12 rounds, which still covers a healthy build's
+exit (2s drain + 5s backstop). The box and the status line say it can take
+up to 15 seconds.
+
+**Unverified:** Linux-only session. `GOOS=windows go vet` and
+`go test -c` pass; the new tests ran only as a Linux extract
+(`latchClicks` under `-race -count=200`). Windows CI is the real check.

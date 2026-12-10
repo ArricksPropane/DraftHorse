@@ -614,6 +614,23 @@ func TestBootstrapAuthSignedOutPath(t *testing.T) {
 	}
 }
 
+// stopHydrateLoopAtCleanup ends ARRICKS-35's hydrateAccount retry loop
+// before the test's other Cleanups run. App.ctx is nil here (no Wails
+// lifecycle), so bootstrap's own userinfo request fails to build and the
+// loop takes over; left running, it outlives the test and races the reset
+// of userinfoEndpointOverride / tokenEndpointOverride under -race. Call it
+// after setting those overrides: Cleanups run last-in first-out, so the
+// loop is stopped before the overrides are reset.
+func stopHydrateLoopAtCleanup(t *testing.T, app *App) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	app.shutdownCtx = ctx
+	t.Cleanup(func() {
+		cancel()
+		waitFor(t, func() bool { return !app.auth.hydrating.Load() })
+	})
+}
+
 func TestBootstrapAuthSignedInPath(t *testing.T) {
 	// WR-02 fix: stub userinfo endpoint so the async goroutine does not escape
 	// to the real Google endpoint under -race. Wait on the returned channel for
@@ -640,6 +657,7 @@ func TestBootstrapAuthSignedInPath(t *testing.T) {
 
 	app := NewApp()
 	app.auth = NewAuthManagerWithStore(store)
+	stopHydrateLoopAtCleanup(t, app)
 	select {
 	case <-app.bootstrapAuth(): // deterministic wait — WR-02 fix
 		// ok
@@ -878,6 +896,7 @@ func TestBootstrapAuth_TransientErrorKeepsTokens(t *testing.T) {
 
 	app := NewApp()
 	app.auth = NewAuthManagerWithStore(store)
+	stopHydrateLoopAtCleanup(t, app)
 	select {
 	case <-app.bootstrapAuth(): // deterministic wait — WR-02 fix
 		// ok
