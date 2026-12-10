@@ -422,3 +422,32 @@ toasts, and supplied the original art at 1588px.
 **Unverified:** whether the PNG actually looks crisp in a real toast. The
 fix is the documented format at 2x+ the largest size a toast logo
 displays, but only a deployed machine can confirm it.
+
+## ARRICKS-40 — sign-out no longer revokes the Google grant (2026-12-10)
+
+Dave reported sign-ins "expiring" on arricks.8 (unchanged through arricks.11:
+the refresh path itself has not changed since 4.0). The refresh code keeps
+tokens on every transient failure and only clears them when Google answers
+`invalid_grant` — so the grant really was being withdrawn. The app was doing
+it: sign-out POSTed the refresh token to `oauth2.googleapis.com/revoke`.
+Google's revoke withdraws the whole grant for that account + OAuth client,
+not one token, so signing a mailbox out on one PC (or out of the other
+account slot) made every other PC signed in to the same mailbox fail its
+next refresh and show "sign-in expired". Location mailboxes are shared
+across PCs, and ARRICKS-29 tells users to sign out and back in, so this
+fired in normal use.
+
+- `signOutManager` now only forgets tokens locally (memory + Credential
+  Manager). `revokeRefreshToken` stays for a possible explicit "revoke
+  everywhere" action but nothing calls it. To cut off a lost PC, remove the
+  app's access for that user in the Workspace Admin console.
+- `invalid_grant` / `invalid_client` log lines now include Google's
+  `error_description` (fixed phrases; control characters stripped, 120-byte
+  cap), so a field log can tell a revoked grant from a client mismatch.
+
+Not app-side, and worth ruling out when it still happens: an OAuth consent
+screen of user type External left in Testing expires refresh tokens after 7
+days (ours should be Internal, house rule 6); a password change revokes
+tokens carrying Gmail scopes; Workspace session-control policies.
+**Unverified:** cross-compiled and vetted for windows/amd64 here; the tests
+run on Windows CI only.

@@ -652,12 +652,17 @@ func (am *AuthManager) refreshIfNeededLocked(ctx context.Context) error {
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == 400 {
 		var e struct {
-			Error string `json:"error"`
+			Error            string `json:"error"`
+			ErrorDescription string `json:"error_description"`
 		}
 		_ = json.Unmarshal(body, &e)
 		if e.Error == "invalid_grant" || e.Error == "invalid_client" {
 			// D-05 / D-12: clear tokens, clear keyring, bubble up classified error.
-			logError("oauth refresh: %s — clearing tokens", e.Error)
+			// ARRICKS-40: log Google's description (a fixed phrase such as
+			// "Token has been expired or revoked." — never mail content or
+			// addresses, rule 7) so field logs can tell a revoked grant from
+			// a wrong client secret.
+			logError("oauth refresh: %s (%s) — clearing tokens", e.Error, logSafeOAuthDescription(e.ErrorDescription))
 			am.tokens = nil
 			am.email = ""
 			am.name = ""
@@ -701,7 +706,9 @@ func (am *AuthManager) refreshIfNeededLocked(ctx context.Context) error {
 }
 
 // revokeRefreshToken is best-effort per D-15 (5s timeout). Failures are
-// logged; caller (SignOut) clears the keyring regardless.
+// logged. NOT called by sign-out since ARRICKS-40 (see signOutManager):
+// revoking kills the account's grant on every machine, not just this one.
+// Kept only for an explicit "revoke everywhere" action, should one be added.
 func (am *AuthManager) revokeRefreshToken(parent context.Context) {
 	if am.tokens == nil || am.tokens.RefreshToken == "" {
 		return
@@ -1177,12 +1184,16 @@ func (a *App) SignOutAccount(slot int) error {
 // manager) and SignOutAccount (by slot). slot only selects which signature
 // cache to reset.
 func (a *App) signOutManager(am *AuthManager, slot int) error {
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	am.refresh.Lock()
-	am.revokeRefreshToken(ctx)
+	// ARRICKS-40: sign-out forgets the tokens on THIS machine only. It must
+	// not call Google's revoke endpoint: revoking any one refresh token
+	// withdraws the whole grant for this account + OAuth client, so every
+	// other PC (and the other account slot) signed in to the same mailbox
+	// gets invalid_grant on its next refresh and reads "sign-in expired".
+	// Location mailboxes are shared across PCs, and ARRICKS-29 tells users
+	// to sign out and back in, so a local sign-out was silently signing out
+	// the fleet. To cut off a lost machine, remove DraftHorse's access for
+	// that user in the Workspace Admin console instead.
 	am.tokens = nil
 	am.email = ""
 	am.name = ""
@@ -1197,4 +1208,22 @@ func (a *App) signOutManager(am *AuthManager, slot int) error {
 	a.signalTrayRefresh()
 	logInfo("oauth: sign-out complete (slot %d)", slot)
 	return nil
+}
+
+// logSafeOAuthDescription bounds Google's error_description before it is
+// logged: control characters dropped, capped at 120 bytes, "none" if empty.
+func logSafeOAuthDescription(d string) string {
+	d = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, d)
+	if len(d) > 120 {
+		d = d[:120]
+	}
+	if d == "" {
+		return "none"
+	}
+	return d
 }

@@ -557,7 +557,11 @@ func TestMakeAuthenticatedGmailCall_DoubleFailClassifiesInvalidGrant(t *testing.
 // ---- Task 2 (Plan 04): SignOut + bootstrapAuth tests ----
 
 func TestSignOutEmitsAndClears(t *testing.T) {
+	// ARRICKS-40: sign-out must NOT revoke — revoking withdraws the grant
+	// on every machine signed in to the same mailbox.
+	var revokeCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		revokeCalls++
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
@@ -575,6 +579,9 @@ func TestSignOutEmitsAndClears(t *testing.T) {
 	}
 	if app.auth.tokens != nil {
 		t.Fatal("expected tokens cleared")
+	}
+	if revokeCalls != 0 {
+		t.Fatalf("sign-out called the revoke endpoint %d time(s); it must only forget local tokens", revokeCalls)
 	}
 	_, err := store.Get(keyringService, keyringUser)
 	if !errors.Is(err, keyring.ErrNotFound) {
@@ -638,6 +645,17 @@ func TestBootstrapAuthSignedInPath(t *testing.T) {
 		// ok
 	case <-time.After(2 * time.Second):
 		t.Fatal("bootstrapAuth did not complete within 2s")
+	}
+	// The ARRICKS-35 hydrate loop can still be reading userinfoEndpointOverride
+	// after done closes (no Wails ctx here, so the first fetch fails and the
+	// loop retries at once). Wait for it to exit before t.Cleanup resets the
+	// override, or -race reports the write (seen on PR 43's CI).
+	deadline := time.Now().Add(2 * time.Second)
+	for app.auth.hydrating.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if app.auth.hydrating.Load() {
+		t.Fatal("identity hydrate loop still running after 2s")
 	}
 	if !app.auth.Status().Authenticated {
 		t.Fatal("expected authenticated after bootstrap with valid keyring entry")
@@ -924,5 +942,21 @@ func TestFetchUserInfoLocked_HappyPath(t *testing.T) {
 	}
 	if am.name != "Marc" {
 		t.Errorf("expected name populated, got %q", am.name)
+	}
+}
+
+func TestLogSafeOAuthDescription(t *testing.T) {
+	cases := map[string]string{
+		"":                                   "none",
+		"Token has been expired or revoked.": "Token has been expired or revoked.",
+		"a\r\nb":                             "ab",
+	}
+	for in, want := range cases {
+		if got := logSafeOAuthDescription(in); got != want {
+			t.Errorf("logSafeOAuthDescription(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := logSafeOAuthDescription(strings.Repeat("x", 500)); len(got) != 120 {
+		t.Errorf("long description not capped: len %d", len(got))
 	}
 }
