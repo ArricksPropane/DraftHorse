@@ -359,6 +359,88 @@ func TestTrayManualCheckFailureStaysSilent(t *testing.T) {
 	}
 }
 
+// Manual check that finds nothing newer tells the user they're up to
+// date — the tray click used to give no feedback at all.
+func TestTrayManualCheckUpToDateNotifies(t *testing.T) {
+	tempSettingsEnv(t)
+	fetcher := &countingFetcher{
+		release: &latestRelease{Version: "3.0.0"},
+	}
+	app := newAppForUpdateTests(t, fetcher, "3.0.0")
+	app.settings = AppSettings{UpdateChecksEnabled: true}
+	var got []UpdateState
+	app.upToDateNotifier = func(s UpdateState) { got = append(got, s) }
+
+	if err := app.runTrayManualUpdateCheck(context.Background()); err != nil {
+		t.Fatalf("runTrayManualUpdateCheck: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("up-to-date notifier calls = %d, want 1", len(got))
+	}
+	if body := upToDateToastBody(got[0]); body != "You have the latest version (3.0.0)." {
+		t.Errorf("toast body = %q", body)
+	}
+}
+
+// When an update IS available the existing tray row / update toast
+// carry the news; the up-to-date toast must not fire.
+func TestTrayManualCheckUpdateAvailableNoUpToDate(t *testing.T) {
+	tempSettingsEnv(t)
+	fetcher := &countingFetcher{
+		release: &latestRelease{Version: "3.0.1"},
+	}
+	app := newAppForUpdateTests(t, fetcher, "3.0.0")
+	app.settings = AppSettings{UpdateChecksEnabled: true}
+	calls := 0
+	app.upToDateNotifier = func(UpdateState) { calls++ }
+
+	_ = app.runTrayManualUpdateCheck(context.Background())
+	if calls != 0 {
+		t.Errorf("up-to-date notifier fired %d times with an update available", calls)
+	}
+}
+
+// A failed fetch must not claim "up to date" — we don't know (D-04).
+func TestTrayManualCheckFailureNoUpToDate(t *testing.T) {
+	tempSettingsEnv(t)
+	fetcher := &countingFetcher{err: errors.New("network timeout")}
+	app := newAppForUpdateTests(t, fetcher, "3.0.0")
+	app.settings = AppSettings{UpdateChecksEnabled: true}
+	calls := 0
+	app.upToDateNotifier = func(UpdateState) { calls++ }
+
+	_ = app.runTrayManualUpdateCheck(context.Background())
+	if calls != 0 {
+		t.Errorf("up-to-date notifier fired %d times after a failed check", calls)
+	}
+}
+
+// Background (gated) checks stay quiet even when nothing is newer.
+func TestGatedUpdateCheckNeverNotifiesUpToDate(t *testing.T) {
+	tempSettingsEnv(t)
+	fetcher := &countingFetcher{
+		release: &latestRelease{Version: "3.0.0"},
+	}
+	app := newAppForUpdateTests(t, fetcher, "3.0.0")
+	app.settings = AppSettings{UpdateChecksEnabled: true}
+	calls := 0
+	app.upToDateNotifier = func(UpdateState) { calls++ }
+
+	app.runStartupUpdateCheck(context.Background())
+	if fetcher.callCount() != 1 {
+		t.Fatalf("startup check fetch calls = %d, want 1", fetcher.callCount())
+	}
+	if calls != 0 {
+		t.Errorf("background check fired the up-to-date notifier %d times", calls)
+	}
+}
+
+func TestUpToDateToastBodyWithoutVersion(t *testing.T) {
+	if got := upToDateToastBody(UpdateState{}); got != "You have the latest version." {
+		t.Errorf("body = %q", got)
+	}
+}
+
 // Test 5: the refreshTrayVisual path reads UpdateAvailable from the
 // cached state. Exercise the state snapshot helper so we are sure the
 // tray goroutine reads UpdateAvailable without allocating per-tick.
