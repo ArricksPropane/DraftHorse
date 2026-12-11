@@ -382,12 +382,46 @@ resolver cache itself (at most once a minute) and logs
 succeeds. Queued scans are never lost to this — network failures retry and
 never count toward the permanent-failure cap.
 
+Since ARRICKS-42 the app also asks each of the PC's DNS servers directly
+when this happens, connects using an address one of them returned, and logs
+what each server said, e.g.
+`dns: no such host for oauth2.googleapis.com; direct answers: Ethernet 6 172.17.19.10 ok (4 addr), Ethernet 6 172.17.19.11 NXDOMAIN`.
+The server marked NXDOMAIN (or timeout) is where to look. If every server
+says `ok`, the bad answer was cached earlier, from a server or adapter that
+is no longer in the list.
+
+A cached negative answer lasts at most 15 minutes. If the failure lasts
+longer than that, a server is still answering NXDOMAIN and flushing only
+hides it. Capture evidence BEFORE flushing:
+`scripts/diagnostics/dns-snapshot.ps1` (read-only) writes a report to the
+Desktop. Enable the DNS Client event log once, elevated, so the next failure
+is recorded with the answering server:
+`wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true /ms:52428800`.
+
+**Confirmed cause on the test PCs (2026-12-11): Palo Alto GlobalProtect.**
+With the portal app setting *Resolve All FQDNs Using DNS Servers Assigned by
+the Tunnel (Windows Only)* at its default (Yes), the GlobalProtect client
+answers UDP DNS queries that leave through the physical adapter with
+NXDOMAIN, even when that adapter's DNS servers are the DCs. Windows' smart
+multi-homed name resolution asks every adapter at once and takes the first
+answer, and the local fake NXDOMAIN usually wins. Tell-tale signs:
+`Get-NetAdapter` shows a "PANGP Virtual Ethernet Adapter";
+`Resolve-DnsName oauth2.googleapis.com -Server 8.8.8.8 -DnsOnly` fails over
+UDP but succeeds with `-TcpOnly`, and succeeds once GlobalProtect is
+disconnected. Fix: GPO Computer Configuration > Administrative Templates >
+Network > DNS Client > *Turn off smart multi-homed name resolution* =
+Enabled (keeps GlobalProtect's leak protection; Windows asks the tunnel
+adapter first). The alternative, setting the GlobalProtect option to No, is
+a VPN policy change for whoever owns the firewall.
+
 Root cause is on the network side. On a PC that keeps doing this:
 
-1. `Get-DnsClientServerAddress -AddressFamily IPv4` — every connected adapter
-   should list only the domain controllers. A second adapter (Wi-Fi, VPN,
-   dock NIC, Hyper-V) or a secondary DNS server pointing at the router/ISP is
-   the usual source of the bad answer; point it at the DCs or disable it.
+1. `Get-DnsClientServerAddress` (both families) — every connected adapter
+   should list only the domain controllers, for IPv6 too: a router can hand
+   out an IPv6 DNS server that `-AddressFamily IPv4` never shows. A second
+   adapter (Wi-Fi, VPN, dock NIC, Hyper-V) or a secondary DNS server
+   pointing at the router/ISP is the usual source of the bad answer; point
+   it at the DCs or disable it.
 2. Optional belt-and-braces: stop Windows caching negative answers
    (Microsoft-documented, reboot to apply):
    `reg add HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters /v MaxNegativeCacheTtl /t REG_DWORD /d 0 /f`
