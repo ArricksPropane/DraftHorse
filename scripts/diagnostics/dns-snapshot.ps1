@@ -85,6 +85,9 @@ $lines.Add('IPv4 routes to 0.0.0.0/0 (which adapter wins):')
 Add-Out (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
     Select-Object InterfaceAlias, NextHop, RouteMetric, InterfaceMetric)
 $servers = @($dnsCfg | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
+$lines.Add('VPN / DNS-intercepting clients (GlobalProtect, etc.):')
+Add-Out (Get-Service -Name PanGPS, 'ekrn', 'SentinelAgent' -ErrorAction SilentlyContinue |
+    Select-Object Name, DisplayName, Status)
 
 # 2 -------------------------------------------------------------------------
 Add-Section '2. Windows DNS Client cache entries for Google names (TTL in seconds)'
@@ -100,7 +103,7 @@ foreach ($h in $HostNames) {
     try { $r = Format-Answer (Resolve-DnsName -Name $h -ErrorAction Stop) }
     catch { $r = 'FAIL ' + $_.Exception.Message }
     try { $c = Format-Answer (Resolve-DnsName -Name $h -CacheOnly -ErrorAction Stop) }
-    catch { $c = 'FAIL ' + $_.Exception.Message }
+    catch { $c = '(not in cache, or cached as not-found; see section 2)' }
     $lines.Add(("{0,-26} system: {1}" -f $h, $r))
     $lines.Add(("{0,-26} cache : {1}" -f '', $c))
 }
@@ -115,7 +118,9 @@ foreach ($s in $servers) {
 }
 $lines.Add('nslookup, for comparison (also bypasses the cache):')
 foreach ($s in $servers) {
-    $out = (& nslookup.exe $HostNames[0] $s 2>&1 | Out-String).Trim()
+    # cmd /c: nslookup writes "Non-authoritative answer" to stderr, which
+    # Windows PowerShell 5.1 turns into a NativeCommandError record.
+    $out = (cmd.exe /c "nslookup.exe $($HostNames[0]) $s 2>&1" | Out-String).Trim()
     $lines.Add("--- nslookup $($HostNames[0]) $s")
     $lines.Add($out)
 }
