@@ -535,3 +535,41 @@ BEFORE flushing.
 `probeDNSServer` was exercised against a live resolver from Linux. The
 `GetAdaptersAddresses` walk and the PowerShell script have not run on
 Windows; Windows CI and the test PC are the real check.
+
+## ARRICKS-43 — script both mail defaults for ScreenConnect (2026-12-21)
+
+Dave wanted DraftHorse made the default Simple MAPI client and mailto:
+handler silently, as part of a ScreenConnect backstage install.
+`scripts/set-default-mail.ps1` (elevated / SYSTEM):
+
+- **MAPI**: re-asserts `HKLM\SOFTWARE\Clients\Mail (Default) = DraftHorse`
+  (the installer sets it; Outlook can take it back) and removes per-user
+  `HKCU\Software\Clients\Mail (Default)` overrides naming another client in
+  loaded hives, since the stub reads HKCU first.
+- **mailto**: UserChoice stays untouched (hash + UCPD). Instead the script
+  writes the associations XML to `%ProgramData%\DraftHorse` and sets the
+  local policy value `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\
+  DefaultAssociationsConfiguration` to it, the registry form of the
+  "Set a default associations configuration file" GPO. Applied at every
+  sign-in, so it also outlasts Outlook's logon re-assertion.
+- Refuses to overwrite a policy value that points at someone else's XML
+  (a domain GPO's file may carry other associations) unless `-Force`.
+  `-ReportOnly`, `-Remove`.
+- **Relaunch** (Dave, same day): a SYSTEM-context `/S` install doesn't
+  restart the tray app, so scans would sit in the queue until next logon.
+  For each user with an Explorer session and no DraftHorse running, the
+  script registers a one-shot Interactive-principal task running
+  `explorer.exe "<exe from HKLM Run>"` (the installer's own relaunch
+  trick), starts it, and deletes it. No trigger, gone in seconds: not the
+  house-rule-1 updater task. `-NoLaunch` skips it.
+- First field test (a domain PC whose GPO already sets the policy to a DC
+  share XML) hit the STOP as designed, but the STOP exited before the
+  relaunch and the report. Now a conflict skips only the mailto step, the
+  rest runs, exit stays 3. The script names the setting GPO via RSoP
+  (`RSOP_RegistryPolicySetting`) and says `-Force` would be reverted at the
+  next Group Policy refresh when it's a domain GPO.
+- 32-bit PowerShell (ScreenConnect can use it) re-executes itself in native
+  PowerShell first, so registry and Program Files paths aren't WOW64-redirected.
+
+Unverified on Windows at the time of writing (parsed clean under pwsh 7.4).
+Pro/Enterprise only; Home may ignore the policy.

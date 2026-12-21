@@ -13,8 +13,11 @@
       (Settings Catalog: Administrative Templates > Windows Components >
       File Explorer > Set a default associations configuration file),
       pointing the policy at this XML's deployed path. Windows applies it
-      to each NEW user profile at first sign-in, and to existing profiles
-      that have not manually chosen a mailto handler.
+      to every user at each sign-in.
+
+    - Fleet-wide WITHOUT a domain (ScreenConnect): scripts\set-default-mail.ps1
+      writes this mapping to %ProgramData%\DraftHorse and sets the same
+      policy as a local registry value (ARRICKS-43). Keep the two in sync.
 
   Note: this covers mailto: links only. The Simple MAPI default (scanner
   Scan-to-Email, Send to > Mail recipient) is registry-based and already
