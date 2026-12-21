@@ -37,9 +37,11 @@
   docs/mailto-default-associations.xml.
 
   If the policy value already points at a DIFFERENT file (a domain GPO or
-  another product), the script stops rather than replace it — that file
-  may carry other associations. Add the DraftHorse line to that file
-  instead, or rerun with -Force to take the policy over.
+  another product), the script skips the mailto step rather than replace
+  it — that file may carry other associations — finishes everything else,
+  and exits 3. It names the GPO that sets the value when it can (RSoP),
+  because -Force against a domain GPO only lasts until the next Group
+  Policy refresh; for a GPO, add the DraftHorse line to its XML instead.
 
   3. Starts DraftHorse for every signed-in user. A SYSTEM-context silent
      install does not relaunch the tray app (it relies on the next logon),
@@ -178,31 +180,69 @@ Get-ChildItem -LiteralPath 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue 
     }
 
 # --- 2. mailto default via the default-associations policy
+
+# Which Group Policy Object (if any) sets the policy value. RSoP logging is on
+# by default; the local-policy Registry.pol scan covers machines without it.
+function Get-PolicySource {
+    try {
+        $hit = Get-CimInstance -Namespace 'root\rsop\computer' -ClassName RSOP_RegistryPolicySetting -ErrorAction Stop |
+            Where-Object { $_.valueName -eq $PolicyValue -and $_.precedence -eq 1 } | Select-Object -First 1
+        if ($hit) {
+            $gpo = Get-CimInstance -Namespace 'root\rsop\computer' -ClassName RSOP_GPO -ErrorAction SilentlyContinue |
+                Where-Object { $_.id -eq $hit.GPOID } | Select-Object -First 1
+            $name = if ($gpo) { $gpo.name } else { $hit.GPOID }
+            if ($name -match 'Local Group Policy') { return "local Group Policy" }
+            return "domain GPO '$name'"
+        }
+    } catch { }
+    $pol = Join-Path $env:windir 'System32\GroupPolicy\Machine\Registry.pol'
+    if ((Test-Path -LiteralPath $pol) -and
+        ([Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($pol)) -match $PolicyValue)) {
+        return "local Group Policy"
+    }
+    return $null
+}
+
 $current = Get-Value $PolicyKey $PolicyValue
-if ($current -and ($current -ine $XmlPath) -and -not $Force) {
-    Say "STOP: $PolicyValue already points at '$current'." Red
+$conflict = $current -and ($current -ine $XmlPath)
+$source = if ($conflict) { Get-PolicySource } else { $null }
+$gpoManaged = $source -match '^domain GPO'
+if ($source) { Say "note:  $PolicyValue is set by $source ('$current')" Yellow }
+
+$skipMailto = $false
+if ($conflict -and -not $Force) {
+    Say "STOP (mailto): $PolicyValue already points at '$current'." Red
     Say "That file may hold other associations. Add this line to it instead:" Red
     Say "  <Association Identifier=""mailto"" ProgId=""$ProgId"" ApplicationName=""$ClientName"" />" Red
-    Say "or rerun with -Force to point the policy at $XmlPath." Red
-    exit 3
-}
-
-$existingXml = if (Test-Path -LiteralPath $XmlPath) { Get-Content -LiteralPath $XmlPath -Raw } else { $null }
-if ($existingXml -and ($existingXml.Trim() -eq $XmlBody.Trim())) {
-    Say "ok:    $XmlPath is current"
-} else {
-    Act "write $XmlPath" {
-        New-Item -ItemType Directory -Path $XmlDir -Force | Out-Null
-        [IO.File]::WriteAllText($XmlPath, $XmlBody, (New-Object Text.UTF8Encoding($false)))
+    if ($gpoManaged) {
+        Say "It comes from $source, so -Force would be reverted at the next Group Policy refresh (about 90 minutes). Edit the GPO's XML instead." Red
+    } else {
+        Say "or rerun with -Force to point the policy at $XmlPath." Red
     }
+    Say "Skipping the mailto step; the rest still runs. Exit code will be 3." Red
+    $skipMailto = $true
+} elseif ($conflict -and $gpoManaged) {
+    Say "WARNING: -Force overrides $source; Group Policy will put '$current' back at its next refresh." Yellow
 }
 
-if ($current -ieq $XmlPath) {
-    Say "ok:    $PolicyValue points at $XmlPath"
-} else {
-    Act "set $PolicyValue = $XmlPath (was '$current')" {
-        if (-not (Test-Path -LiteralPath $PolicyKey)) { New-Item -Path $PolicyKey -Force | Out-Null }
-        Set-ItemProperty -LiteralPath $PolicyKey -Name $PolicyValue -Value $XmlPath -Type String
+if (-not $skipMailto) {
+    $existingXml = if (Test-Path -LiteralPath $XmlPath) { Get-Content -LiteralPath $XmlPath -Raw } else { $null }
+    if ($existingXml -and ($existingXml.Trim() -eq $XmlBody.Trim())) {
+        Say "ok:    $XmlPath is current"
+    } else {
+        Act "write $XmlPath" {
+            New-Item -ItemType Directory -Path $XmlDir -Force | Out-Null
+            [IO.File]::WriteAllText($XmlPath, $XmlBody, (New-Object Text.UTF8Encoding($false)))
+        }
+    }
+
+    if ($current -ieq $XmlPath) {
+        Say "ok:    $PolicyValue points at $XmlPath"
+    } else {
+        Act "set $PolicyValue = $XmlPath (was '$current')" {
+            if (-not (Test-Path -LiteralPath $PolicyKey)) { New-Item -Path $PolicyKey -Force | Out-Null }
+            Set-ItemProperty -LiteralPath $PolicyKey -Name $PolicyValue -Value $XmlPath -Type String
+        }
     }
 }
 
@@ -256,5 +296,9 @@ if ($edition -match 'Core') {
     Say "WARNING: Windows edition '$edition' (Home). The mailto policy may be ignored; set mailto by hand in Settings > Default apps." Yellow
 }
 Say ""
+if ($skipMailto) {
+    Say "MAPI default takes effect now. mailto was NOT changed (see STOP above)." Cyan
+    exit 3
+}
 Say "MAPI default takes effect now. mailto takes effect at each user's next sign-in." Cyan
 exit ([int]($script:failed -gt 0))

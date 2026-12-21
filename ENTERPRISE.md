@@ -143,8 +143,9 @@ allow apps to set themselves as the mailto default programmatically
   it at every sign-in after that, so Outlook or a user switching mailto
   away is undone at the next logon. Pro/Enterprise only; Home does not
   reliably honor the policy. If a domain GPO already sets that policy to
-  another file, the script stops and prints the line to add to that file
-  instead. `-ReportOnly` previews, `-Remove` undoes. The same XML
+  another file, the script skips the mailto step (exit 3), names the GPO,
+  and prints the line to add to that GPO's XML; `-Force` would only last
+  until the next Group Policy refresh. `-ReportOnly` previews, `-Remove` undoes. The same XML
   (`docs/mailto-default-associations.xml`) can instead go out via domain
   GPO, or DISM `/Import-DefaultAppAssociations` for imaged hosts.
 

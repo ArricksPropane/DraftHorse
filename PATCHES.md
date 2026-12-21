@@ -562,6 +562,12 @@ handler silently, as part of a ScreenConnect backstage install.
   `explorer.exe "<exe from HKLM Run>"` (the installer's own relaunch
   trick), starts it, and deletes it. No trigger, gone in seconds: not the
   house-rule-1 updater task. `-NoLaunch` skips it.
+- First field test (a domain PC whose GPO already sets the policy to a DC
+  share XML) hit the STOP as designed, but the STOP exited before the
+  relaunch and the report. Now a conflict skips only the mailto step, the
+  rest runs, exit stays 3. The script names the setting GPO via RSoP
+  (`RSOP_RegistryPolicySetting`) and says `-Force` would be reverted at the
+  next Group Policy refresh when it's a domain GPO.
 - 32-bit PowerShell (ScreenConnect can use it) re-executes itself in native
   PowerShell first, so registry and Program Files paths aren't WOW64-redirected.
 
