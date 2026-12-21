@@ -555,6 +555,15 @@ handler silently, as part of a ScreenConnect backstage install.
 - Refuses to overwrite a policy value that points at someone else's XML
   (a domain GPO's file may carry other associations) unless `-Force`.
   `-ReportOnly`, `-Remove`.
+- **Relaunch** (Dave, same day): a SYSTEM-context `/S` install doesn't
+  restart the tray app, so scans would sit in the queue until next logon.
+  For each user with an Explorer session and no DraftHorse running, the
+  script registers a one-shot Interactive-principal task running
+  `explorer.exe "<exe from HKLM Run>"` (the installer's own relaunch
+  trick), starts it, and deletes it. No trigger, gone in seconds: not the
+  house-rule-1 updater task. `-NoLaunch` skips it.
+- 32-bit PowerShell (ScreenConnect can use it) re-executes itself in native
+  PowerShell first, so registry and Program Files paths aren't WOW64-redirected.
 
 Unverified on Windows at the time of writing (parsed clean under pwsh 7.4).
 Pro/Enterprise only; Home may ignore the policy.

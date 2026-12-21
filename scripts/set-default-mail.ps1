@@ -41,6 +41,18 @@
   may carry other associations. Add the DraftHorse line to that file
   instead, or rerun with -Force to take the policy over.
 
+  3. Starts DraftHorse for every signed-in user. A SYSTEM-context silent
+     install does not relaunch the tray app (it relies on the next logon),
+     so scans would queue unprocessed until then. SYSTEM cannot just start
+     the exe (it would run invisibly in session 0 as SYSTEM), so for each
+     user who has an Explorer session and no DraftHorse running, the script
+     registers a ONE-SHOT scheduled task with an Interactive principal for
+     that user that runs explorer.exe "<DraftHorse.exe>" (as the installer's
+     own relaunch does), starts it, and deletes it seconds later. The task has no
+     trigger and does not outlive the script: this is a launcher, not
+     house rule 1's updater task. The exe comes from the installer's HKLM
+     Run value, the same command Windows uses at logon. -NoLaunch skips it.
+
   Safe to run twice. Logs nothing about mail content.
 
 .PARAMETER ReportOnly
@@ -54,6 +66,9 @@
 .PARAMETER Force
   Replace a DefaultAssociationsConfiguration value that points elsewhere.
 
+.PARAMETER NoLaunch
+  Do not start DraftHorse for signed-in users.
+
 .EXAMPLE
   # ScreenConnect Backstage, after the silent install:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\set-default-mail.ps1
@@ -65,8 +80,19 @@
 param(
     [switch]$ReportOnly,
     [switch]$Remove,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$NoLaunch
 )
+
+# ScreenConnect can run 32-bit PowerShell. A 32-bit process sees the WOW64
+# registry view and Program Files (x86), so relaunch in native PowerShell.
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $native = Join-Path $env:windir 'sysnative\WindowsPowerShell\v1.0\powershell.exe'
+    $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
+    foreach ($k in $PSBoundParameters.Keys) { $fwd += "-$k" }
+    & $native @fwd
+    exit $LASTEXITCODE
+}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -179,6 +205,50 @@ if ($current -ieq $XmlPath) {
         Set-ItemProperty -LiteralPath $PolicyKey -Name $PolicyValue -Value $XmlPath -Type String
     }
 }
+
+# --- 3. Start DraftHorse for each signed-in user who isn't running it
+function Start-DraftHorseForUsers {
+    $runCmd = Get-Value 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' $ClientName
+    if (-not $runCmd) { Say "skip:  no HKLM Run entry for $ClientName; it will start at next logon only" Yellow; return }
+    $exe = $runCmd.Trim().Trim('"')
+    if (-not (Test-Path -LiteralPath $exe)) { Say "skip:  $exe not found" Yellow; return }
+
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' OR Name='DraftHorse.exe'")
+    $running = @{}
+    foreach ($p in $procs | Where-Object Name -eq 'DraftHorse.exe') { $running[[int]$p.SessionId] = $true }
+    $seen = @{}
+    foreach ($p in $procs | Where-Object Name -eq 'explorer.exe') {
+        $sid = [int]$p.SessionId
+        if ($sid -eq 0 -or $seen.ContainsKey($sid)) { continue }
+        $seen[$sid] = $true
+        $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner
+        if ($o.ReturnValue -ne 0 -or -not $o.User) { continue }
+        $user = if ($o.Domain) { "$($o.Domain)\$($o.User)" } else { $o.User }
+        if ($running.ContainsKey($sid)) { Say "ok:    DraftHorse already running for $user"; continue }
+        Act "start DraftHorse for $user (session $sid)" {
+            $task = "DraftHorse one-shot launch $sid"
+            # Launch through explorer.exe, as the installer does: the user's shell
+            # becomes DraftHorse's parent and the task's own process exits at
+            # once, so deleting the task (and its run limits and below-normal
+            # priority) never touches the tray app.
+            $action    = New-ScheduledTaskAction -Execute 'explorer.exe' -Argument "`"$exe`""
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+            $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+            try {
+                Start-ScheduledTask -TaskName $task
+                for ($i = 0; $i -lt 20; $i++) {
+                    Start-Sleep -Milliseconds 500
+                    if ((Get-ScheduledTask -TaskName $task).State -ne 'Running') { break }
+                }
+            } finally {
+                Unregister-ScheduledTask -TaskName $task -Confirm:$false
+            }
+        }
+    }
+    if ($seen.Count -eq 0) { Say "no one is signed in; DraftHorse starts at next logon" }
+}
+if (-not $NoLaunch) { Start-DraftHorseForUsers }
 
 # --- Report
 $edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).EditionID

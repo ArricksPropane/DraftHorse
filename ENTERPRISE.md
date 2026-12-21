@@ -218,8 +218,9 @@ Run in an elevated session on each machine, in this order:
    signature scope.
 5. **Defaults**: `powershell -NoProfile -ExecutionPolicy Bypass -File
    set-default-mail.ps1` (from `scripts\`). Re-asserts the Simple MAPI
-   default now and sets the mailto default by local policy, effective at
-   each user's next sign-in (see *mailto: default* above). Fallback per
+   default now, sets the mailto default by local policy, effective at
+   each user's next sign-in (see *mailto: default* above), and starts
+   DraftHorse for whoever is signed in (`-NoLaunch` to skip). Fallback per
    user: Settings > Default apps (the app deep-links there).
 6. **Outlook check**: see the next section — exclude or policy-disable
    Outlook where present, or defaults revert at logon.
