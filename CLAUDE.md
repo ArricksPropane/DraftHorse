@@ -18,8 +18,10 @@ as a `mailto:` handler through the Windows Default Apps model (ARRICKS-09,
 `DraftHorse.mailto` ProgID + Capabilities/RegisteredApplications in the
 installer). A mailto click runs `DraftHorse.exe --mailto "%1"`, which opens
 Gmail web compose prefilled from the URL and exits — no draft API call, no
-auth, still nothing ever sent. Fleet-wide default via GPO (no Intune):
-`docs/mailto-default-associations.xml`.
+auth, still nothing ever sent. Fleet-wide default (no Intune, no domain needed):
+`scripts/set-default-mail.ps1` sets the local DefaultAssociationsConfiguration
+policy to that XML (ARRICKS-43); `docs/mailto-default-associations.xml` is the
+same mapping for a domain GPO.
 
 Drafts open in the user's **default browser** (ARRICKS-31 retired the
 ARRICKS-21 dedicated Edge/Chrome profile after 4.0.0-arricks.6 — Dave no

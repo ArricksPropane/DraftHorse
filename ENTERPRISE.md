@@ -133,10 +133,20 @@ allow apps to set themselves as the mailto default programmatically
 - **Per machine/user, interactively:** the user picks DraftHorse once in
   Settings > Default apps (the app shows a one-click deep link when it
   detects it isn't the default).
-- **Fleet-wide, zero-touch:** deploy the default-associations profile —
-  see `docs/mailto-default-associations.xml` — via domain GPO Device
-  Configuration (or DISM `/Import-DefaultAppAssociations` for imaged
-  hosts).
+- **Fleet-wide, zero-touch (no domain needed):** run
+  `scripts\set-default-mail.ps1` elevated (ScreenConnect Backstage as
+  SYSTEM is fine) after the install. It writes the associations XML to
+  `%ProgramData%\DraftHorse\default-associations.xml` and points the
+  local policy value
+  `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\DefaultAssociationsConfiguration`
+  at it. Windows applies it at each user's **next sign-in** and re-applies
+  it at every sign-in after that, so Outlook or a user switching mailto
+  away is undone at the next logon. Pro/Enterprise only; Home does not
+  reliably honor the policy. If a domain GPO already sets that policy to
+  another file, the script stops and prints the line to add to that file
+  instead. `-ReportOnly` previews, `-Remove` undoes. The same XML
+  (`docs/mailto-default-associations.xml`) can instead go out via domain
+  GPO, or DISM `/Import-DefaultAppAssociations` for imaged hosts.
 
 A mailto click runs `DraftHorse.exe --mailto "%1"`, which opens Gmail web
 compose prefilled from the link and exits. No draft API call, no stored
@@ -206,9 +216,11 @@ Run in an elevated session on each machine, in this order:
 4. **Sign in** (per the account model): app OAuth into the location
    account; on machines upgraded from pre-3.8, one sign-out/in grants the
    signature scope.
-5. **mailto default**: no MDM policy push — set once via Settings > Default
-   apps (the app deep-links there when it detects it is not the default),
-   or domain GPO with `docs/mailto-default-associations.xml` if AD applies.
+5. **Defaults**: `powershell -NoProfile -ExecutionPolicy Bypass -File
+   set-default-mail.ps1` (from `scripts\`). Re-asserts the Simple MAPI
+   default now and sets the mailto default by local policy, effective at
+   each user's next sign-in (see *mailto: default* above). Fallback per
+   user: Settings > Default apps (the app deep-links there).
 6. **Outlook check**: see the next section — exclude or policy-disable
    Outlook where present, or defaults revert at logon.
 
@@ -227,8 +239,9 @@ Fleet guidance, pick one per machine:
   `<ExcludeApp ID="Outlook" />`).
 - Where Outlook must remain: disable its default-client check via the
   Office ADMX policy "Make Outlook the default program for E-mail,
-  Contacts, and Calendar" (set Disabled), and re-apply the mailto
-  associations XML.
+  Contacts, and Calendar" (set Disabled), and run
+  `scripts\set-default-mail.ps1` (its policy re-applies mailto at every
+  sign-in).
 
 If defaults still flip, Event Viewer > Applications and Services Logs >
 Microsoft > Windows > Shell-Core > AppDefaults names which default was

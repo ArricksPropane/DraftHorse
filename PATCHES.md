@@ -535,3 +535,26 @@ BEFORE flushing.
 `probeDNSServer` was exercised against a live resolver from Linux. The
 `GetAdaptersAddresses` walk and the PowerShell script have not run on
 Windows; Windows CI and the test PC are the real check.
+
+## ARRICKS-43 — script both mail defaults for ScreenConnect (2026-12-21)
+
+Dave wanted DraftHorse made the default Simple MAPI client and mailto:
+handler silently, as part of a ScreenConnect backstage install.
+`scripts/set-default-mail.ps1` (elevated / SYSTEM):
+
+- **MAPI**: re-asserts `HKLM\SOFTWARE\Clients\Mail (Default) = DraftHorse`
+  (the installer sets it; Outlook can take it back) and removes per-user
+  `HKCU\Software\Clients\Mail (Default)` overrides naming another client in
+  loaded hives, since the stub reads HKCU first.
+- **mailto**: UserChoice stays untouched (hash + UCPD). Instead the script
+  writes the associations XML to `%ProgramData%\DraftHorse` and sets the
+  local policy value `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\
+  DefaultAssociationsConfiguration` to it, the registry form of the
+  "Set a default associations configuration file" GPO. Applied at every
+  sign-in, so it also outlasts Outlook's logon re-assertion.
+- Refuses to overwrite a policy value that points at someone else's XML
+  (a domain GPO's file may carry other associations) unless `-Force`.
+  `-ReportOnly`, `-Remove`.
+
+Unverified on Windows at the time of writing (parsed clean under pwsh 7.4).
+Pro/Enterprise only; Home may ignore the policy.
